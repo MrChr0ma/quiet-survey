@@ -284,6 +284,9 @@ fn column(ui: &mut Ui, theme: &Theme, title: &str, content: impl FnOnce(&mut Ui)
 }
 
 fn paragraph(ui: &mut Ui, theme: &Theme, text: &str, color: eframe::egui::Color32) {
+    // The font joins two hyphens into a dash, which would spoil a payload. An
+    // invisible character keeps them apart.
+    let text = text.replace("--", "-\u{200B}-");
     ui.label(RichText::new(text).font(theme.label(16.0)).color(color));
 }
 

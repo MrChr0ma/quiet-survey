@@ -1417,6 +1417,10 @@ dependencies = [
  "eframe",
  "egui_kittest",
  "engine",
+ "js-sys",
+ "solver",
+ "wasm-bindgen-futures",
+ "web-sys",
 ]
 
 [[package]]

@@ -70,12 +70,13 @@ pub struct PromptView {
     pub secret: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Parts of the notebook, in the order they are shown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Section {
     Hosts,
-    Ports,
     Credentials,
     Keys,
+    Ports,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -549,6 +550,8 @@ impl Game {
             }
             add(secret.section, secret.value.clone(), secret.note.clone());
         }
+        // A stable sort: entries keep their order inside a section.
+        entries.sort_by_key(|entry| entry.section);
         entries
     }
 }

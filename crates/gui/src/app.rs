@@ -1,7 +1,5 @@
 //! Chooses the screen, handles shortcuts and lays out the panels.
 
-use std::hash::{BuildHasher, Hasher, RandomState};
-
 use eframe::egui::{
     self, Context, CornerRadius, Event, Key, Modifiers, Rect, RichText, Stroke, StrokeKind, Ui,
     UiBuilder, pos2, vec2,
@@ -12,7 +10,7 @@ use crate::play::{Focus, Play};
 use crate::screens::{self, ReportAction, TitleAction};
 use crate::theme::{self, MARGIN, Palette, TOP_HEIGHT, Theme};
 use crate::widgets::button;
-use crate::{gauges, map, notebook, shell};
+use crate::{gauges, map, modules, notebook, shell};
 
 enum Screen {
     Title,
@@ -38,8 +36,16 @@ pub struct App {
 }
 
 /// `RandomState` gets fresh random keys from the system, which spares a crate.
+#[cfg(not(target_arch = "wasm32"))]
 fn random_seed() -> Seed {
+    use std::hash::{BuildHasher, Hasher, RandomState};
     Seed(RandomState::new().build_hasher().finish() as u32)
+}
+
+/// In a browser, those keys are always the same: JavaScript gives the number.
+#[cfg(target_arch = "wasm32")]
+fn random_seed() -> Seed {
+    Seed((js_sys::Math::random() * f64::from(u32::MAX)) as u32)
 }
 
 impl App {
@@ -148,6 +154,13 @@ impl eframe::App for App {
                     }
                     None => None,
                 }
+            }
+            Screen::Playing(play) if !play.is_over() && !play.game.module_offer().is_empty() => {
+                if let Some(card) = modules::choose(ui, &theme, play) {
+                    play.take_module(card);
+                    ctx.request_repaint();
+                }
+                None
             }
             Screen::Playing(play) => {
                 let mut change = shortcuts(&ctx, play);

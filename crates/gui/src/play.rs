@@ -42,6 +42,8 @@ pub struct Play {
     /// Changes with each run, so that animations start afresh.
     pub run: u32,
     pub confirm_leave: bool,
+    /// The highlighted card of the module screen.
+    pub module_card: usize,
 }
 
 impl Play {
@@ -61,6 +63,7 @@ impl Play {
             last_cost: (0, 0.0),
             run,
             confirm_leave: false,
+            module_card: 0,
         }
     }
 
@@ -81,8 +84,8 @@ impl Play {
         if turn.minutes > 0 {
             cost.push(format!("{} min", turn.minutes));
         }
-        if turn.detection > 0.0 {
-            cost.push(format!("+{:.0}%", turn.detection));
+        if turn.detection != 0.0 {
+            cost.push(format!("{:+.1}%", turn.detection));
         }
         self.entries.push(Entry::Command {
             prompt: prompt.text,
@@ -98,6 +101,21 @@ impl Play {
         self.last_cost = (turn.minutes, turn.detection);
         self.recall = None;
         self.set_cursor(0);
+    }
+
+    /// Takes the module shown on a card.
+    pub fn take_module(&mut self, card: usize) {
+        let Some(module) = self.game.module_offer().get(card).copied() else {
+            return;
+        };
+        self.game.choose_module(Some(module));
+        self.entries.push(Entry::Line(Line {
+            kind: LineKind::Notice,
+            text: format!("New module: {}. {}", module.name(), module.effect()),
+        }));
+        self.module_card = 0;
+        self.focus = Focus::Shell;
+        self.scroll_down = true;
     }
 
     /// Ctrl+C: drops the line being typed, or the question being asked.

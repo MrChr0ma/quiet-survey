@@ -276,7 +276,8 @@ fn draw_node(
     }
 }
 
-/// A card at the bottom of the map, for the hovered or selected node.
+/// A card for the hovered or selected node, away from it: at the top of the map
+/// for the last zone, at the bottom for the others.
 fn draw_details(ui: &Ui, theme: &Theme, node: &NodeView, area: Rect) {
     let colors = theme.colors;
     let mut text = match (&node.name, &node.ip) {
@@ -299,9 +300,13 @@ fn draw_details(ui: &Ui, theme: &Theme, node: &NodeView, area: Rect) {
         .painter()
         .layout(text, theme.label(14.5), colors.ink, width);
     let height = galley.size().y + 20.0;
-    let card = Rect::from_min_max(
-        pos2(area.left() + 12.0, area.bottom() - 12.0 - height),
-        pos2(area.right() - 12.0, area.bottom() - 12.0),
+    let top = match node.zone {
+        Zone::Core => area.top() + 12.0,
+        Zone::Outside | Zone::Dmz | Zone::Internal => area.bottom() - 12.0 - height,
+    };
+    let card = Rect::from_min_size(
+        pos2(area.left() + 12.0, top),
+        vec2(area.width() - 24.0, height),
     );
     ui.painter().rect(
         card,

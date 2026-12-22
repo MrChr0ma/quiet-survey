@@ -71,89 +71,51 @@ fn after<'a>(text: &'a str, mark: &str) -> &'a str {
     &rest[..rest.find(['\n', ' ', '"', ',']).unwrap_or(rest.len())]
 }
 
-/// From the first scan to a user shell. Returns the address of the target.
-fn reach_user(ui: &mut Ui) -> String {
-    let range = after(&shell_text(ui), "sit in ")
-        .trim_end_matches('.')
-        .to_string();
-    enter(ui, &format!("nmap {range}"));
-    let text = shell_text(ui);
-    let ip = text
-        .lines()
-        .find(|line| line.contains("portal-01") && line.trim_end().ends_with(" up"))
-        .and_then(|line| line.split_whitespace().next())
-        .expect("the target")
-        .to_string();
-    enter(ui, &format!("nmap -T4 {ip}"));
-    enter(ui, &format!("curl http://{ip}/"));
-    let link = after(&shell_text(ui), "href=\"").to_string();
-    let base = link.trim_end_matches("opening-hours.txt").to_string();
-    enter(ui, &format!("curl \"http://{ip}{base}changes.txt\""));
-    let config = after(&shell_text(ui), "moved to ").to_string();
-    for up in ["../", "../../"] {
-        enter(ui, &format!("curl \"http://{ip}{base}{up}{config}\""));
-        if shell_text(ui).contains("DEPLOY_PASS=") {
-            break;
-        }
-    }
-    let text = shell_text(ui);
-    let user = after(&text, "DEPLOY_USER=").to_string();
-    let password = after(&text, "DEPLOY_PASS=").to_string();
-    enter(ui, &format!("ssh {user}@{ip}"));
-    write(ui, &password);
-    picture(ui, "04-password");
-    press(ui, Key::Enter);
-    ip
-}
-
+/// Plays a whole run with the lines the solver found, typed on the keyboard.
 #[test]
 fn a_whole_run_from_title_to_report() {
     let mut ui = open(1280.0, 720.0);
     picture(&mut ui, "01-title");
     start(&mut ui);
     picture(&mut ui, "02-start");
-    let ip = reach_user(&mut ui);
-    picture(&mut ui, "05-user");
-
-    enter(&mut ui, "find / -perm -4000 2>/dev/null");
-    let text = shell_text(&ui);
-    let tool = text
-        .lines()
-        .rfind(|line| line.starts_with("/usr/local/bin/") && !line.contains("show-uptime"))
-        .expect("a tool")
-        .to_string();
-    enter(&mut ui, &format!("strings {tool}"));
-    let text = shell_text(&ui);
-    let command = text
-        .lines()
-        .skip_while(|l| *l != "system")
-        .find(|l| *l != "system")
-        .expect("a command");
-    let name = command.split(' ').next().expect("a name").to_string();
-    enter(
-        &mut ui,
-        &format!("echo /bin/sh > /tmp/{name}; chmod +x /tmp/{name}"),
-    );
-    enter(&mut ui, "export PATH=/tmp:$PATH");
-    enter(&mut ui, &tool);
-
-    // Hovering the machine shows its details.
-    let node = ui.get_by_label_contains("portal-01, root").rect().center();
+    let typed = solver::solve(engine::Seed(7)).typed;
+    let mut choices = 0;
+    for (index, line) in typed.iter().enumerate() {
+        write(&mut ui, line);
+        if index > 0 && typed[index - 1].starts_with("ssh ") && choices == 0 {
+            picture(&mut ui, "04-password");
+        }
+        press(&mut ui, Key::Enter);
+        if line.starts_with("curl") && choices == 0 {
+            picture(&mut ui, "05-web");
+        }
+        if ui.query_by_label("Take one module").is_some() {
+            choices += 1;
+            if choices == 1 {
+                press(&mut ui, Key::ArrowRight);
+                picture(&mut ui, "06-module-choice");
+                press(&mut ui, Key::Enter);
+                picture(&mut ui, "06-root");
+            } else {
+                ui.get_by_label_contains("card 3").click();
+                ui.run();
+            }
+            assert!(ui.query_by_label("Take one module").is_none());
+        }
+    }
+    // Three machines are needed, and this run may take the second public server.
+    assert!((3..=4).contains(&choices), "{choices} choices");
+    let node = ui.get_by_label_contains("core-01, root").rect().center();
     ui.hover_at(node);
     ui.run();
-    picture(&mut ui, "06-root");
-    ui.remove_cursor();
-
-    enter(&mut ui, "cat /root/flag.txt");
     picture(&mut ui, "07-won");
+    ui.remove_cursor();
     press(&mut ui, Key::Enter);
     assert!(ui.query_by_label("Flag recovered").is_some());
     picture(&mut ui, "08-report");
     press(&mut ui, Key::R);
-    assert!(
-        !shell_text(&ui).contains(&ip),
-        "a replay starts from nothing"
-    );
+    assert!(ui.query_by_label_contains("core-01, root").is_none());
+    assert!(ui.query_by_label_contains("portal-01").is_none());
 }
 
 #[test]
@@ -228,11 +190,11 @@ fn map_and_notebook_insert_into_the_shell() {
 fn moods_sizes_and_defeat() {
     let mut ui = open(1280.0, 720.0);
     start(&mut ui);
-    for _ in 0..5 {
+    for _ in 0..4 {
         enter(&mut ui, "nmap -T4 10.0.0.1");
     }
     picture(&mut ui, "09-alert");
-    for _ in 0..4 {
+    for _ in 0..3 {
         enter(&mut ui, "nmap -T4 10.0.0.1");
     }
     for _ in 0..5 {
@@ -250,10 +212,13 @@ fn moods_sizes_and_defeat() {
         ui.run();
     }
     picture(&mut ui, "12-small-window");
-    for _ in 0..4 {
-        enter(&mut ui, "nmap -T4 10.0.0.1");
+    for _ in 0..12 {
+        write(&mut ui, "nmap -T4 10.0.0.1");
+        press(&mut ui, Key::Enter);
+        if ui.query_by_label("The SOC cut your access").is_some() {
+            break;
+        }
     }
-    press(&mut ui, Key::Enter);
     assert!(ui.query_by_label("The SOC cut your access").is_some());
     picture(&mut ui, "13-defeat");
 }

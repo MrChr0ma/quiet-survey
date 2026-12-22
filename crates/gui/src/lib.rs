@@ -4,6 +4,7 @@
 mod app;
 mod gauges;
 mod map;
+mod modules;
 mod notebook;
 mod play;
 mod screens;

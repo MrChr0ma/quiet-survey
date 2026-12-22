@@ -1,0 +1,7 @@
+[build]
+dist = "../../dist"
+# Relative addresses, so the folder works from any path of a web server.
+public_url = "./"
+
+[serve]
+port = 8080

@@ -10,9 +10,9 @@ use crate::theme::Theme;
 
 const SECTIONS: [(Section, &str); 4] = [
     (Section::Hosts, "Hosts"),
-    (Section::Ports, "Ports"),
     (Section::Credentials, "Credentials"),
     (Section::Keys, "Keys"),
+    (Section::Ports, "Ports"),
 ];
 
 /// Draws the list. Returns the value to insert when an entry is clicked.
@@ -50,6 +50,22 @@ pub fn show(ui: &mut Ui, theme: &Theme, play: &Play) -> Option<String> {
                     );
                 }
                 ui.add_space(14.0);
+            }
+            if !play.game.modules().is_empty() {
+                ui.label(
+                    RichText::new("Modules")
+                        .font(theme.strong(17.0))
+                        .color(theme.colors.ink),
+                );
+            }
+            for module in play.game.modules() {
+                ui.add_space(4.0);
+                ui.label(RichText::new(module.name()).font(theme.strong(15.0)));
+                ui.label(
+                    RichText::new(module.effect())
+                        .font(theme.label(14.0))
+                        .color(theme.colors.mute),
+                );
             }
         });
     chosen
