@@ -19,6 +19,20 @@ const SECTIONS: [(Section, &str); 4] = [
 pub fn show(ui: &mut Ui, theme: &Theme, play: &Play) -> Option<String> {
     let entries = play.game.journal();
     let mut chosen = None;
+    // Outside the scroll area, so that it never leaves the screen.
+    ui.label(
+        RichText::new("Goal")
+            .font(theme.strong(17.0))
+            .color(theme.colors.ink),
+    );
+    for line in play.game.goal() {
+        ui.label(
+            RichText::new(line)
+                .font(theme.label(15.0))
+                .color(theme.colors.output),
+        );
+    }
+    ui.add_space(14.0);
     ScrollArea::vertical()
         .id_salt("notebook")
         .auto_shrink(false)

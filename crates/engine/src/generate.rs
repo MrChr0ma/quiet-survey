@@ -93,6 +93,8 @@ pub struct World {
     pub core: usize,
     pub flag: String,
     pub briefing: Vec<String>,
+    /// The briefing in short, always on screen.
+    pub goal: [String; 2],
     /// What there was to find, for the final report.
     pub solution: Vec<String>,
 }
@@ -169,6 +171,10 @@ pub fn world(seed: Seed) -> World {
                 .to_string(),
             "The day team arrives in 150 minutes. The SOC is already awake.".to_string(),
             "Type help to see your commands, or hint if you are stuck.".to_string(),
+        ],
+        goal: [
+            "Read /root/flag.txt on core-01.".to_string(),
+            format!("Way in: {outer}.0/24"),
         ],
         solution: Vec::new(),
         flag: flag.clone(),

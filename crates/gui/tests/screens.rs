@@ -174,6 +174,11 @@ fn map_and_notebook_insert_into_the_shell() {
     let has_line =
         |ui: &Ui, start: &str| shell_text(ui).lines().any(|line| line.starts_with(start));
 
+    // The goal stays on screen once the briefing is gone.
+    enter(&mut ui, "clear");
+    ui.get_by_label("Read /root/flag.txt on core-01.");
+    ui.get_by_label(&format!("Way in: {range}"));
+
     write(&mut ui, "nmap -T1");
     ui.get_by_label_contains("portal-01, found").click();
     ui.run();

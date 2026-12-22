@@ -141,6 +141,11 @@ impl Game {
         &self.offer
     }
 
+    /// What to reach and where to start, for a player who forgot the briefing.
+    pub fn goal(&self) -> &[String] {
+        &self.world.goal
+    }
+
     pub fn modules(&self) -> &[Module] {
         &self.modules
     }
