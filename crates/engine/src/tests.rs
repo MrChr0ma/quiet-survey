@@ -158,6 +158,18 @@ fn every_way_to_root_accepts_several_solutions() {
 }
 
 #[test]
+fn scheduled_tasks_run_while_waiting() {
+    let (mut game, _) = on_machine(|role| role.root == Some(RootPath::Cron));
+    let script = say(&mut game, "find /opt -name '*.sh'");
+    // Waiting inside the script itself must not loop.
+    say(
+        &mut game,
+        &format!("echo 'chmod u+s /bin/bash; wait 60' >> {script}; wait 10; bash -p"),
+    );
+    assert_eq!(user(&game), "root");
+}
+
+#[test]
 fn a_shadow_backup_gives_the_root_password() {
     let (mut game, _) = on_machine(|role| role.root == Some(RootPath::ShadowBackup));
     let cracked = say(&mut game, "crack $(find /var/backups -name '*shadow*')");

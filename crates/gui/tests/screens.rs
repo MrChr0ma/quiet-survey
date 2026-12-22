@@ -248,3 +248,34 @@ fn an_idle_screen_is_not_redrawn() {
         .min();
     assert!(delay.expect("a window").as_secs() > 60, "{delay:?}");
 }
+
+/// A slow computer groups the keys: their order must survive.
+#[test]
+fn keys_of_one_frame_keep_their_order() {
+    let mut ui = open(1280.0, 720.0);
+    start(&mut ui);
+    let text = |text: &str| Event::Text(text.to_string());
+    let key = |key| Event::Key {
+        key,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::NONE,
+    };
+    // Straight into the input of the next frame: `ui.event` would spread them.
+    ui.input_mut().events.extend([
+        text("pwd"),
+        key(Key::Enter),
+        text("whoamx"),
+        key(Key::Backspace),
+        text("i"),
+        key(Key::Enter),
+        text("cat re"),
+        key(Key::Tab),
+    ]);
+    ui.run();
+    let text = shell_text(&ui);
+    for wanted in ["/home/op", "op", "cat readme.txt "] {
+        assert!(text.lines().any(|line| line == wanted), "{wanted}: {text}");
+    }
+}

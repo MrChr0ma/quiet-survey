@@ -53,12 +53,16 @@ impl Game {
     }
 
     /// What happens on its own while minutes pass.
-    pub(crate) fn pass_time(&mut self, start: u32) {
-        let end = self.minutes_used;
-        if end == start {
+    pub(crate) fn pass_time(&mut self) {
+        let (start, end) = (self.lived_until, self.minutes_used);
+        // A scheduled script that waits must not start other scheduled scripts.
+        if end <= start || self.in_cron {
             return;
         }
+        self.lived_until = end;
+        self.in_cron = true;
         self.run_cron(start, end);
+        self.in_cron = false;
         if self.alert() == Alert::Hunt {
             let step = self.balance.soc.hunt_minutes_per_point.max(1);
             self.shift_detection((end / step - start / step) as f32);

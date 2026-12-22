@@ -36,6 +36,8 @@ impl Game {
         let mut mistakes: Vec<Mistake> = self
             .steps
             .iter()
+            // Erasing logs on the same line can make up for the noise.
+            .filter(|step| step.detection > 0.0)
             .filter_map(|step| {
                 Some(Mistake {
                     command: step.command.clone(),

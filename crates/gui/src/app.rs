@@ -221,7 +221,7 @@ fn shortcuts(ctx: &Context, play: &mut Play) -> Option<Change> {
         texts.collect()
     });
     if play.focus != Focus::Shell && !typed.is_empty() {
-        play.insert(&typed);
+        play.write(&typed);
         ctx.input_mut(|input| input.events.retain(|e| !matches!(e, Event::Text(_))));
     }
     if play.focus != Focus::Shell {
@@ -234,6 +234,14 @@ fn shortcuts(ctx: &Context, play: &mut Play) -> Option<Change> {
         if key(none, Key::Enter) {
             play.insert_selected();
         }
+        return None;
+    }
+    // A slow frame can bring a whole line and its Enter at once.
+    let has_command_key = ctx.input(|i| i.key_pressed(Key::Enter) || i.key_pressed(Key::Tab));
+    if !typed.is_empty() && has_command_key {
+        let mut events = ctx.input_mut(|input| std::mem::take(&mut input.events));
+        events.retain(|event| !play.replay(event));
+        ctx.input_mut(|input| input.events = events);
         return None;
     }
     if key(none, Key::Enter) {
@@ -251,8 +259,10 @@ fn shortcuts(ctx: &Context, play: &mut Play) -> Option<Change> {
     if key(Modifiers::COMMAND, Key::L) {
         play.entries.clear();
     }
-    // Ctrl+C arrives as a "copy" event. It interrupts only when no text is selected.
+    // Ctrl+C arrives as a "copy" event, or as a key in a browser that has nothing to
+    // copy. It interrupts only when no text is selected.
     let copy = ctx.input(|input| input.events.iter().any(|e| matches!(e, Event::Copy)));
+    let copy = copy || ctx.input(|i| i.modifiers.command && i.key_pressed(Key::C));
     if copy && !has_selection(ctx) {
         play.interrupt();
     }

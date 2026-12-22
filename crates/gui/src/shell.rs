@@ -4,7 +4,7 @@ use eframe::egui::text::{CCursor, CCursorRange, LayoutJob, TextFormat};
 use eframe::egui::text_edit::TextEditState;
 use eframe::egui::{
     Align, Color32, EventFilter, Frame, Id, Key, Label, Layout, RichText, ScrollArea, TextEdit, Ui,
-    vec2,
+    style::ScrollAnimation, vec2,
 };
 use engine::LineKind;
 
@@ -25,6 +25,8 @@ pub fn show(ui: &mut Ui, theme: &Theme, play: &mut Play) -> bool {
         .stick_to_bottom(true)
         .show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 2.0;
+            // Room for the scroll bar, next to the costs.
+            ui.set_max_width(ui.available_width() - 10.0);
             // Page keys read back what went by. Typing returns to the bottom.
             let page = 0.8 * ui.clip_rect().height();
             if ui.input(|input| input.key_pressed(Key::PageUp)) {
@@ -143,8 +145,19 @@ fn input_line(ui: &mut Ui, theme: &Theme, play: &mut Play) {
         if play.focus == Focus::Shell && !output.response.has_focus() {
             output.response.request_focus();
         }
+        // In a browser, eframe learns about its new focus at the next frame only,
+        // and ignores the keys until then.
+        if output.response.gained_focus() {
+            ui.request_repaint();
+        }
         if play.scroll_down {
-            output.response.scroll_to_me(Some(Align::BOTTOM));
+            // At once, and before this frame is shown: a field out of view, even
+            // for a moment, makes a browser drop the next key.
+            let now = ScrollAnimation::none();
+            output
+                .response
+                .scroll_to_me_animation(Some(Align::BOTTOM), now);
+            ui.request_discard("the shell scrolled");
         }
     });
 }

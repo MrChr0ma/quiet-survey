@@ -1,6 +1,7 @@
 //! A run in progress, seen from the interface: the text on screen, the line being
 //! typed, and which panel the keyboard drives.
 
+use eframe::egui::{Event, Key};
 use engine::{Game, Line, LineKind, Outcome, Seed};
 
 /// Older lines are dropped past this number.
@@ -161,6 +162,49 @@ impl Play {
         self.focus = Focus::Shell;
         self.set_cursor(before.chars().count());
         self.input = before + &after;
+    }
+
+    /// Adds typed text at the cursor.
+    pub fn write(&mut self, text: &str) {
+        let (before, after) = self.around_cursor();
+        let before = before + text;
+        self.focus = Focus::Shell;
+        self.set_cursor(before.chars().count());
+        self.input = before + &after;
+    }
+
+    /// Removes the character before the cursor.
+    fn erase(&mut self) {
+        let (mut before, after) = self.around_cursor();
+        before.pop();
+        self.set_cursor(before.chars().count());
+        self.input = before + &after;
+    }
+
+    /// When one frame brings text and command keys together, plays them in the
+    /// order they were typed. Returns false when the event is not one of those.
+    pub fn replay(&mut self, event: &Event) -> bool {
+        match event {
+            Event::Text(text) => self.write(text),
+            Event::Key {
+                key,
+                pressed,
+                modifiers,
+                ..
+            } if modifiers.is_none() => {
+                let action = match key {
+                    Key::Enter => Play::submit,
+                    Key::Tab => Play::complete,
+                    Key::Backspace => Play::erase,
+                    _ => return false,
+                };
+                if *pressed {
+                    action(self);
+                }
+            }
+            _ => return false,
+        }
+        true
     }
 
     pub fn complete(&mut self) {

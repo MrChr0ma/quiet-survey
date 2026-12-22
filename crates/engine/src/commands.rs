@@ -137,6 +137,8 @@ impl Game {
                     minutes,
                     ..Cost::default()
                 });
+                // Tasks run now, so that the rest of the line sees their effect.
+                self.pass_time();
                 if self.has(Module::Patience) {
                     let step = self.balance.modules.patience_minutes_per_point.max(1);
                     self.shift_detection(-((minutes / step) as f32));

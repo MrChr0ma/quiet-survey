@@ -165,6 +165,9 @@ pub struct Game {
     pub(crate) modules: Vec<Module>,
     pub(crate) offer: Vec<Module>,
     pub(crate) rng: GameRng,
+    /// Up to when the world has lived: scheduled tasks and the hunt.
+    pub(crate) lived_until: u32,
+    pub(crate) in_cron: bool,
 }
 
 impl Game {
@@ -197,6 +200,8 @@ impl Game {
             offer: Vec::new(),
             // Another stream than the one that built the world.
             rng: GameRng::new(Seed(!seed.0)),
+            lived_until: 0,
+            in_cron: false,
         };
         game.open_session(RELAY, "op");
         game
@@ -221,7 +226,6 @@ impl Game {
         }
         self.turn = Turn::default();
         self.turn_noises.clear();
-        let start = self.minutes_used;
         let label = match self.question.take() {
             Some(question) => {
                 let label = match &question {
@@ -245,7 +249,7 @@ impl Game {
                 line.to_string()
             }
         };
-        self.pass_time(start);
+        self.pass_time();
         self.after_turn(label);
         std::mem::take(&mut self.turn)
     }
