@@ -163,3 +163,8 @@ parameter.
 
 See [CREDITS.md](CREDITS.md) for the fonts. Ideas for later are in
 [IDEAS.md](IDEAS.md).
+
+## License
+
+All rights reserved, see [LICENSE](LICENSE). If you want to use something from this
+project, ask first by opening an issue. The fonts keep their own free license.
