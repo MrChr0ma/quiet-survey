@@ -1,0 +1,60 @@
+# Every balancing value of the game lives here.
+# Time is in fictional minutes, detection in percent.
+
+[limits]
+minutes = 150
+detection = 100.0
+alert_at = 40.0
+hunt_at = 70.0
+
+[hint]
+first_minutes = 5
+second_minutes = 10
+
+# One entry per kind of noisy action. Reading files is free.
+[costs.scan_fast]
+minutes = 3
+detection = 8.0
+
+[costs.scan_slow]
+minutes = 14
+detection = 2.0
+
+[costs.sweep_fast]
+minutes = 2
+detection = 3.0
+
+[costs.sweep_slow]
+minutes = 8
+detection = 1.0
+
+[costs.web_request]
+minutes = 1
+detection = 1.0
+
+# The query string looks like an attack: "../", quotes, template braces...
+[costs.web_attack]
+minutes = 1
+detection = 4.0
+
+[costs.login]
+minutes = 1
+detection = 1.0
+
+[costs.login_failed]
+minutes = 1
+detection = 6.0
+
+# "find" over a whole tree touches a lot of files.
+[costs.wide_search]
+minutes = 2
+detection = 2.0
+
+[costs.privileged_run]
+minutes = 1
+detection = 1.0
+
+# A shell opened as another user leaves a trace in the audit log.
+[costs.privilege_change]
+minutes = 1
+detection = 4.0

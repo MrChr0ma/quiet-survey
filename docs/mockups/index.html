@@ -1,0 +1,644 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="utf-8" />
+    <title>Maquettes de l'écran de jeu</title>
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@400;500;600;700&family=Spline+Sans+Mono:wght@400;500;600&family=Chivo+Mono:wght@400;500;600&family=Familjen+Grotesk:wght@400;500;600;700&display=swap"
+    />
+    <style>
+      * {
+        box-sizing: border-box;
+        margin: 0;
+      }
+      body {
+        background: #c9cdcc;
+        color: #1b2226;
+        font:
+          16px/1.5 "Barlow Semi Condensed",
+          sans-serif;
+        padding: 24px;
+      }
+      .intro {
+        width: 1280px;
+        margin: 0 auto 14px;
+        display: flex;
+        align-items: end;
+        justify-content: space-between;
+        gap: 40px;
+      }
+      .intro h2 {
+        font-size: 26px;
+        line-height: 1.2;
+      }
+      .intro p {
+        max-width: 74ch;
+      }
+      .switch {
+        display: flex;
+        gap: 6px;
+        flex: none;
+      }
+      .switch button {
+        font:
+          600 15px "Barlow Semi Condensed",
+          sans-serif;
+        padding: 7px 12px;
+        border: 1px solid #1b2226;
+        background: transparent;
+        color: #1b2226;
+        cursor: pointer;
+      }
+      .switch button[aria-pressed="true"] {
+        background: #1b2226;
+        color: #fff;
+      }
+      .switch button:focus-visible {
+        outline: 3px solid #2456a6;
+        outline-offset: 2px;
+      }
+      .screen {
+        width: 1280px;
+        height: 720px;
+        margin: 0 auto 56px;
+        position: relative;
+        overflow: hidden;
+        background: var(--bg);
+        color: var(--ink);
+        transition:
+          background 0.4s,
+          color 0.4s;
+      }
+      .shell {
+        overflow: hidden;
+        display: flex;
+        flex-direction: column;
+        justify-content: flex-end;
+      }
+      .ln {
+        display: flex;
+        justify-content: space-between;
+        gap: 16px;
+        white-space: pre;
+      }
+      .ln.cmd {
+        margin-top: 7px;
+      }
+      .pr {
+        color: var(--prompt);
+      }
+      .cmd b {
+        font-weight: 600;
+      }
+      .cost {
+        color: var(--mute);
+      }
+      .out {
+        color: var(--out);
+      }
+      .hit {
+        color: var(--hit);
+      }
+      .caret {
+        display: inline-block;
+        width: 9px;
+        height: 18px;
+        background: var(--ink);
+        vertical-align: -4px;
+      }
+      svg text {
+        fill: var(--ink);
+      }
+
+      /* ---------- A: Survey sheet ---------- */
+      #a {
+        --bg: #dbe3e3;
+        --sheet: #f3f6f4;
+        --ink: #152c44;
+        --mute: #566b7a;
+        --line: #9fb0b6;
+        --prompt: #1f57a8;
+        --out: #33495c;
+        --hit: #a8321a;
+        --accent: #1f57a8;
+        --warn: #cf3f20;
+        --fill: #f2b632;
+        font:
+          500 15px/1.35 "Barlow Semi Condensed",
+          sans-serif;
+      }
+      #a[data-s="1"] {
+        --bg: #ecd9a6;
+        --sheet: #fbf3dc;
+        --line: #bda873;
+        --mute: #6b5c33;
+        --out: #4a4634;
+      }
+      #a[data-s="2"] {
+        --bg: #b93a20;
+        --sheet: #fbe9e0;
+        --line: #c9917f;
+        --mute: #7c4433;
+        --out: #4f342c;
+        --prompt: #152c44;
+      }
+      #a .top {
+        position: absolute;
+        inset: 0 0 auto 0;
+        height: 74px;
+        display: grid;
+        grid-template-columns: 272px 1fr 1fr;
+        gap: 28px;
+        padding: 12px 20px;
+        align-items: center;
+      }
+      #a[data-s="2"] .top {
+        color: #fff;
+        --mute: #ffe3da;
+        --line: #fff;
+        --ink: #fff;
+      }
+      #a .op {
+        font-size: 23px;
+        font-weight: 700;
+        line-height: 1.1;
+      }
+      #a .op span {
+        display: block;
+        font-size: 14px;
+        font-weight: 500;
+        color: var(--mute);
+      }
+      #a .g {
+        display: grid;
+        grid-template-columns: auto 1fr auto;
+        column-gap: 12px;
+        align-items: center;
+      }
+      #a .g strong {
+        font-size: 27px;
+        font-weight: 700;
+        min-width: 64px;
+        text-align: right;
+        font-variant-numeric: tabular-nums;
+      }
+      #a .rule {
+        height: 34px;
+        width: 100%;
+        display: block;
+      }
+      #a .body {
+        position: absolute;
+        inset: 74px 14px 14px;
+        display: grid;
+        grid-template-columns: 264px 1fr 244px;
+        background: var(--sheet);
+        border: 1.5px solid var(--ink);
+      }
+      #a .body > * {
+        padding: 14px;
+        min-width: 0;
+      }
+      #a .map {
+        border-right: 1.5px solid var(--ink);
+        padding: 0 !important;
+      }
+      #a .shell {
+        font:
+          14px/20px "Spline Sans Mono",
+          monospace;
+        padding: 14px 20px 18px !important;
+      }
+      #a .book {
+        border-left: 1.5px solid var(--ink);
+      }
+      #a h3 {
+        font-size: 17px;
+        font-weight: 700;
+        margin-bottom: 4px;
+      }
+      #a .book section + section {
+        margin-top: 16px;
+      }
+      #a .row {
+        display: block;
+        width: 100%;
+        text-align: left;
+        border: 0;
+        border-top: 1px solid var(--line);
+        background: none;
+        color: inherit;
+        font:
+          14px/19px "Spline Sans Mono",
+          monospace;
+        padding: 6px 0;
+        cursor: pointer;
+      }
+      #a .row small {
+        display: block;
+        font:
+          500 13.5px/17px "Barlow Semi Condensed",
+          sans-serif;
+        color: var(--mute);
+      }
+      #a .row:hover {
+        background: var(--fill);
+        color: #152c44;
+      }
+
+      /* ---------- B: Night exchange ---------- */
+      #b {
+        --bg: #2b1f2e;
+        --panel: #3a2b3c;
+        --well: #1f1622;
+        --ink: #f0e2d6;
+        --mute: #b9a3ab;
+        --line: #5d475c;
+        --prompt: #e9a94b;
+        --out: #d2c0bd;
+        --hit: #8fc3d6;
+        --accent: #e9a94b;
+        --warn: #ec6b4f;
+        --cool: #8fc3d6;
+        font:
+          500 15px/1.35 "Familjen Grotesk",
+          sans-serif;
+        display: grid;
+        grid-template-columns: 112px 1fr 252px;
+        grid-template-rows: 206px 1fr;
+      }
+      #b[data-s="1"] {
+        --bg: #43301f;
+        --panel: #5a4128;
+        --well: #271b12;
+        --line: #7d5f3d;
+        --mute: #d0b48f;
+        --out: #e0cdb4;
+      }
+      #b[data-s="2"] {
+        --bg: #5a1a1c;
+        --panel: #762426;
+        --well: #2a0d10;
+        --line: #a04a44;
+        --mute: #eab5a8;
+        --out: #efcfc6;
+        --prompt: #ffc06a;
+        --warn: #ffd0a0;
+      }
+      #b .meters {
+        grid-row: 1/3;
+        background: var(--panel);
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 8px;
+        padding: 16px 12px;
+        grid-template-rows: auto 1fr auto;
+        text-align: center;
+      }
+      #b .meters strong {
+        font-size: 21px;
+        font-weight: 700;
+        font-variant-numeric: tabular-nums;
+      }
+      #b .tube {
+        background: var(--well);
+        border-radius: 22px;
+        position: relative;
+        overflow: hidden;
+        width: 36px;
+        margin: 0 auto;
+      }
+      #b .tube i {
+        position: absolute;
+        inset: auto 0 0 0;
+        border-radius: 22px;
+        transition: height 0.4s;
+      }
+      #b .tube u {
+        position: absolute;
+        left: 0;
+        right: 0;
+        height: 2px;
+        background: var(--ink);
+        opacity: 0.65;
+      }
+      #b .meters span {
+        font-size: 14px;
+        color: var(--mute);
+      }
+      #b .map {
+        grid-column: 2/4;
+      }
+      #b .shell {
+        background: var(--well);
+        border-radius: 14px 14px 0 0;
+        margin: 0 0 0 16px;
+        padding: 14px 22px 20px;
+        font:
+          14px/20px "Chivo Mono",
+          monospace;
+      }
+      #b .book {
+        padding: 2px 18px 14px;
+        overflow: hidden;
+      }
+      #b h3 {
+        font-size: 16px;
+        font-weight: 700;
+        margin: 0 0 6px;
+        color: var(--accent);
+      }
+      #b .book section + section {
+        margin-top: 14px;
+      }
+      #b .row {
+        display: block;
+        width: 100%;
+        text-align: left;
+        border: 0;
+        border-radius: 9px;
+        background: var(--panel);
+        color: inherit;
+        font:
+          14px/19px "Chivo Mono",
+          monospace;
+        padding: 6px 10px;
+        margin-bottom: 5px;
+        cursor: pointer;
+      }
+      #b .row small {
+        display: block;
+        font:
+          500 13.5px/17px "Familjen Grotesk",
+          sans-serif;
+        color: var(--mute);
+      }
+      #b .row:hover {
+        background: var(--accent);
+        color: #2b1f2e;
+      }
+      #b .row:hover small,
+      #a .row:hover small {
+        color: inherit;
+      }
+    svg text { paint-order: stroke; stroke: var(--sheet, var(--bg)); stroke-width: 5px; stroke-linejoin: round; }
+</style>
+  </head>
+  <body>
+    <div class="intro">
+      <div>
+        <h2>A. Relevé de terrain</h2>
+        <p>
+          Une feuille d'arpenteur en plein jour : encre bleue, papier froid,
+          jauges graduées comme des règles. Quand le SOC s'agite, le papier
+          jaunit, puis le cadre vire au vermillon.
+        </p>
+      </div>
+      <div class="switch" data-for="a">
+        <button>Calme 22 %</button><button>Alerte 48 %</button
+        ><button>Chasse 76 %</button>
+      </div>
+    </div>
+    <div class="screen" id="a">
+      <div class="top">
+        <div class="op">Meridian Freight<span>Seed 7F3A-19C2</span></div>
+        <div class="g">
+          <span>Detection</span
+          ><svg
+            class="rule"
+            id="ra"
+            viewBox="0 0 340 34"
+            preserveAspectRatio="none"
+          ></svg
+          ><strong class="det"></strong>
+        </div>
+        <div class="g">
+          <span>Time left</span
+          ><svg
+            class="rule"
+            id="rt"
+            viewBox="0 0 340 34"
+            preserveAspectRatio="none"
+          ></svg
+          ><strong>112 min</strong>
+        </div>
+      </div>
+      <div class="body">
+        <div class="map">
+          <svg
+            id="ma"
+            width="262"
+            height="628"
+            viewBox="0 0 262 628"
+            font-family="Barlow Semi Condensed"
+            font-size="15"
+            font-weight="600"
+          ></svg>
+        </div>
+        <div class="shell"></div>
+        <div class="book"></div>
+      </div>
+    </div>
+
+    <div class="intro">
+      <div>
+        <h2>B. Standard de nuit</h2>
+        <p>
+          Un pupitre téléphonique des années 70 : aubergine, laiton, tubes de
+          niveau et fiches à brancher. Le réseau se lit de gauche à droite, et
+          tout le pupitre chauffe avec la détection.
+        </p>
+      </div>
+      <div class="switch" data-for="b">
+        <button>Calme 22 %</button><button>Alerte 48 %</button
+        ><button>Chasse 76 %</button>
+      </div>
+    </div>
+    <div class="screen" id="b">
+      <div class="meters">
+        <strong class="det"></strong><strong>112</strong>
+        <div class="tube">
+          <i id="td" style="background: var(--warn)"></i
+          ><u style="bottom: 40%"></u><u style="bottom: 70%"></u>
+        </div>
+        <div class="tube">
+          <i style="height: 75%; background: var(--cool)"></i>
+        </div>
+        <span>Heat</span><span>Min</span>
+      </div>
+      <div class="map">
+        <svg
+          id="mb"
+          width="1168"
+          height="206"
+          viewBox="0 0 1168 206"
+          font-family="Familjen Grotesk"
+          font-size="15"
+          font-weight="600"
+        ></svg>
+      </div>
+      <div class="shell"></div>
+      <div class="book"></div>
+    </div>
+
+    <script>
+      const ME = "op@relay:~$",
+        MO = "m.okafor@portal-01:~$";
+      const LINES = [
+        ["cmd", ME, "nmap -T4 10.20.0.14", "3 min  +8%"],
+        ["out", "PORT    STATE  SERVICE  VERSION"],
+        ["out", "22/tcp  open   ssh      OpenSSH 9.6p1"],
+        ["out", "80/tcp  open   http     nginx 1.24.0"],
+        [
+          "cmd",
+          ME,
+          'curl "http://10.20.0.14/docs?page=../../.env"',
+          "1 min  +3%",
+        ],
+        ["out", "APP_NAME=Meridian Freight Portal"],
+        ["hit", "DEPLOY_USER=m.okafor"],
+        ["hit", "DEPLOY_PASS=harborlamp"],
+        ["cmd", ME, "ssh m.okafor@10.20.0.14", "1 min  +1%"],
+        ["out", "Password: **********"],
+        ["out", "Welcome to portal-01. Maintenance window: Sunday 02:00."],
+        ["cmd", MO, "find / -perm -4000", "2 min  +2%"],
+        ["out", "/usr/bin/passwd"],
+        ["out", "/usr/bin/sudo"],
+        ["hit", "/usr/local/bin/backup-sync"],
+        ["cmd", MO, "strings /usr/local/bin/backup-sync", "free"],
+        ["out", "/lib64/ld-linux-x86-64.so.2"],
+        ["out", "setuid"],
+        ["hit", "tar -czf /var/backups/docs.tgz /srv/docs"],
+      ];
+      const esc = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;");
+      const shell =
+        LINES.map((l) =>
+          l[0] === "cmd"
+            ? `<div class="ln cmd"><span><span class="pr">${l[1]}</span> <b>${esc(l[2])}</b></span><span class="cost">${l[3]}</span></div>`
+            : `<div class="ln ${l[0]}">${esc(l[1])}</div>`,
+        ).join("") +
+        `<div class="ln cmd"><span><span class="pr">${MO}</span> <b>export PATH=/tmp:</b><span class="caret"></span></span></div>`;
+      const row = (v, n) =>
+        `<button class="row">${v}<small>${n}</small></button>`;
+      const book = `<section><h3>Hosts</h3>${row("10.20.0.14", "portal-01, user access")}${row("10.20.0.22", "mail-02, scanned")}</section>
+<section><h3>Ports</h3>${row("10.20.0.14:80", "http, nginx 1.24.0")}${row("10.20.0.22:25", "smtp, Postfix 3.8")}</section>
+<section><h3>Credentials</h3>${row("m.okafor", "user on portal-01")}${row("harborlamp", "password for m.okafor")}</section>
+<section><h3>Keys</h3><p style="color:var(--mute)">Nothing found yet.</p></section>`;
+      document.querySelectorAll(".shell").forEach((e) => (e.innerHTML = shell));
+      document.querySelectorAll(".book").forEach((e) => (e.innerHTML = book));
+
+      // Node states never rely on colour alone: dashed, hollow, ticked, half, full.
+      function nodeA(x, y, st, name, ip) {
+        const ink = "var(--ink)",
+          s = `stroke="${ink}" stroke-width="2"`;
+        let g =
+          st === "unknown"
+            ? `<circle cx="${x}" cy="${y}" r="14" fill="var(--sheet)" stroke="var(--mute)" stroke-width="1.5" stroke-dasharray="3 4"/>`
+            : `<circle cx="${x}" cy="${y}" r="16" fill="var(--sheet)" ${s}/>`;
+        if (st === "scanned")
+          g += `<path d="M${x - 7} ${y}h14M${x} ${y - 7}v14" ${s}/>`;
+        if (st === "user")
+          g += `<circle cx="${x}" cy="${y}" r="23" fill="none" stroke="var(--accent)" stroke-width="2"/><path d="M${x - 16} ${y}a16 16 0 0 0 32 0z" fill="var(--accent)" ${s}/>`;
+        if (st === "root")
+          g += `<circle cx="${x}" cy="${y}" r="16" fill="${ink}"/>`;
+        return (
+          g +
+          `<text x="${x}" y="${y + 40}" text-anchor="middle">${name}</text>` +
+          (ip
+            ? `<text x="${x}" y="${y + 57}" text-anchor="middle" font-size="14" font-weight="500" style="fill:var(--mute)">${ip}</text>`
+            : "")
+        );
+      }
+      let contours = "";
+      [
+        [70, 250],
+        [205, 430],
+        [120, 560],
+      ].forEach(([cx, cy], k) => {
+        for (let r = 1; r < 6; r++)
+          contours += `<ellipse cx="${cx}" cy="${cy}" rx="${r * 27 + k * 6}" ry="${r * 19}" transform="rotate(${-18 + k * 21} ${cx} ${cy})" fill="none" stroke="var(--line)" stroke-width="1" opacity=".38"/>`;
+      });
+      document.getElementById("ma").innerHTML =
+        contours +
+        `<g stroke="var(--line)" stroke-width="1.5"><path d="M0 118H262M0 290H262M0 494H262"/></g>
+  <g font-size="14" style="fill:var(--mute)"><text x="12" y="22">Outside</text><text x="12" y="140">DMZ</text><text x="12" y="312">Internal</text><text x="12" y="516">Core</text></g>
+  <path d="M131 48L74 196" stroke="var(--accent)" stroke-width="4"/><path d="M131 48L192 196" stroke="var(--ink)" stroke-width="2"/>
+  <g stroke="var(--mute)" stroke-width="1.5" stroke-dasharray="4 6"><path d="M70 262L51 364M84 262L127 404M196 262L212 364M131 466L131 544"/></g>` +
+        nodeA(131, 48, "root", "").replace(/<text.*/, "") + `<text x="158" y="53">relay (you)</text>` +
+        nodeA(74, 196, "user", "portal-01", "10.20.0.14") +
+        nodeA(192, 196, "scanned", "mail-02", "10.20.0.22") +
+        nodeA(48, 380, "unknown", "Unknown") +
+        nodeA(131, 420, "unknown", "Unknown") +
+        nodeA(214, 380, "unknown", "Unknown") +
+        nodeA(131, 560, "unknown", "Unknown");
+
+      function nodeB(x, y, st, name, ip) {
+        const dim = st === "unknown";
+        let g = `<rect x="${x - 19}" y="${y - 19}" width="38" height="38" rx="11" fill="${dim ? "none" : "var(--panel)"}" stroke="${dim ? "var(--mute)" : "var(--ink)"}" stroke-width="${dim ? 1.5 : 2}" ${dim ? 'stroke-dasharray="4 5"' : ""}/>`;
+        if (st === "scanned")
+          g += `<circle cx="${x}" cy="${y}" r="7" fill="none" stroke="var(--ink)" stroke-width="2"/>`;
+        if (st === "user")
+          g += `<circle cx="${x}" cy="${y}" r="9" fill="var(--accent)"/>`;
+        if (st === "root")
+          g += `<rect x="${x - 12}" y="${y - 12}" width="24" height="24" rx="6" fill="var(--ink)"/>`;
+        return (
+          g +
+          `<text x="${x + 29}" y="${ip ? y - 1 : y + 5}">${name}</text>` +
+          (ip
+            ? `<text x="${x + 29}" y="${y + 17}" font-size="14" font-weight="500" style="fill:var(--mute)">${ip}</text>`
+            : "")
+        );
+      }
+      document.getElementById("mb").innerHTML =
+        `<g font-size="14" style="fill:var(--mute)"><text x="30" y="26">Outside</text><text x="270" y="26">DMZ</text><text x="590" y="26">Internal</text><text x="930" y="26">Core</text></g>
+  <path d="M49 110C160 110 150 74 270 74" fill="none" stroke="var(--accent)" stroke-width="5" stroke-linecap="round"/>
+  <path d="M49 110C160 110 150 158 270 158" fill="none" stroke="var(--ink)" stroke-width="2"/>
+  <g fill="none" stroke="var(--mute)" stroke-width="1.5" stroke-dasharray="4 6"><path d="M395 74C480 74 500 66 590 66M395 74C480 74 500 118 590 118M385 158C480 158 500 170 590 170M708 118H930"/></g>` +
+        nodeB(49, 110, "root", "").replace(/<text.*/, "") + `<text x="30" y="150">relay (you)</text>` +
+        nodeB(289, 74, "user", "portal-01", "10.20.0.14") +
+        nodeB(289, 158, "scanned", "mail-02", "10.20.0.22") +
+        nodeB(609, 66, "unknown", "Unknown") +
+        nodeB(609, 118, "unknown", "Unknown") +
+        nodeB(609, 170, "unknown", "Unknown") +
+        nodeB(949, 118, "unknown", "Unknown");
+
+      function ruler(id, pct, marks, color) {
+        let t = "";
+        for (let i = 0; i <= 50; i++)
+          t += `<path d="M${i * 6.8} 34v${i % 5 ? -6 : -11}" stroke="var(--ink)" stroke-width="1"/>`;
+        marks.forEach(
+          (m) =>
+            (t += `<path d="M${m * 3.4} 2V34" stroke="var(--ink)" stroke-width="2"/>`),
+        );
+        document.getElementById(id).innerHTML =
+          `<rect x="0" y="6" width="${pct * 3.4}" height="15" fill="${color}"/>` +
+          t +
+          `<path d="M0 34H340" stroke="var(--ink)" stroke-width="2"/>`;
+      }
+      const PCT = [22, 48, 76];
+      function setState(id, s) {
+        const el = document.getElementById(id);
+        el.dataset.s = s;
+  if (id === "a") ruler("rt", 75, [], s === 2 ? "#fff" : "var(--accent)");
+        el.querySelector(".det").textContent = PCT[s] + "%";
+        if (id === "a")
+          ruler("ra", PCT[s], [40, 70], s === 2 ? "#f2b632" : "var(--warn)");
+        else document.getElementById("td").style.height = PCT[s] + "%";
+        document
+          .querySelectorAll(`.switch[data-for=${id}] button`)
+          .forEach((b, i) => b.setAttribute("aria-pressed", i === s));
+      }
+      document
+        .querySelectorAll(".switch")
+        .forEach((w) =>
+          [...w.children].forEach(
+            (b, i) => (b.onclick = () => setState(w.dataset.for, i)),
+          ),
+        );
+      
+      setState("a", 0);
+      setState("b", 0);
+    </script>
+  </body>
+</html>
