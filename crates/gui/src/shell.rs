@@ -3,7 +3,8 @@
 use eframe::egui::text::{CCursor, CCursorRange, LayoutJob, TextFormat};
 use eframe::egui::text_edit::TextEditState;
 use eframe::egui::{
-    Align, Color32, EventFilter, Frame, Id, Label, Layout, RichText, ScrollArea, TextEdit, Ui,
+    Align, Color32, EventFilter, Frame, Id, Key, Label, Layout, RichText, ScrollArea, TextEdit, Ui,
+    vec2,
 };
 use engine::LineKind;
 
@@ -24,6 +25,14 @@ pub fn show(ui: &mut Ui, theme: &Theme, play: &mut Play) -> bool {
         .stick_to_bottom(true)
         .show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 2.0;
+            // Page keys read back what went by. Typing returns to the bottom.
+            let page = 0.8 * ui.clip_rect().height();
+            if ui.input(|input| input.key_pressed(Key::PageUp)) {
+                ui.scroll_with_delta(vec2(0.0, page));
+            }
+            if ui.input(|input| input.key_pressed(Key::PageDown)) {
+                ui.scroll_with_delta(vec2(0.0, -page));
+            }
             for entry in &play.entries {
                 match entry {
                     Entry::Command { prompt, text, cost } => command(ui, theme, prompt, text, cost),

@@ -175,6 +175,8 @@ fn sql_injection(rng: &mut GameRng, host: &Host, disk: &mut FileSystem) -> Site 
             rows: vec![texts(&[host.user, &md5_hex(host.password)])],
         },
     ];
+    // Closes the quote that the site adds after the value.
+    let end = if quoted { " WHERE '1'='1" } else { "" };
     let filler = if wide { ", 3" } else { "" };
     Site {
         app: app(
@@ -187,7 +189,7 @@ fn sql_injection(rng: &mut GameRng, host: &Host, disk: &mut FileSystem) -> Site 
             tables,
         ),
         solution: format!(
-            "{path} pastes {param} into its SQL query. 0{quote} UNION SELECT {login}, {digest}{filler} FROM {accounts} -- gives the MD5 hash of {}, which crack opens.",
+            "{path} pastes {param} into its SQL query. 0{quote} UNION SELECT {login}, {digest}{filler} FROM {accounts}{end} gives the MD5 hash of {}, which crack opens.",
             host.user
         ),
         leaks_hash: true,

@@ -113,6 +113,10 @@ fn a_whole_run_from_title_to_report() {
     press(&mut ui, Key::Enter);
     assert!(ui.query_by_label("Flag recovered").is_some());
     picture(&mut ui, "08-report");
+    for _ in 0..3 {
+        press(&mut ui, Key::PageDown);
+    }
+    picture(&mut ui, "08-report-end");
     press(&mut ui, Key::R);
     assert!(ui.query_by_label_contains("core-01, root").is_none());
     assert!(ui.query_by_label_contains("portal-01").is_none());
@@ -143,6 +147,13 @@ fn the_shell_keeps_the_keyboard() {
     press(&mut ui, Key::ArrowDown);
     assert!(has_line(&ui, "id"));
     press(&mut ui, Key::ArrowDown);
+
+    // Page up shows older lines, and the shell still has the keyboard.
+    enter(&mut ui, "help");
+    let first = |ui: &Ui| ui.get_by_label_contains("Target:").rect().top();
+    let before = first(&ui);
+    press(&mut ui, Key::PageUp);
+    assert!(first(&ui) > before);
 
     // Escape and clicks elsewhere do not lose it either.
     press(&mut ui, Key::Escape);

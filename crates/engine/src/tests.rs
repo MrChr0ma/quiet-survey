@@ -656,3 +656,33 @@ fn strange_input_is_harmless() {
     let turn = game.submit("./loop");
     assert!(turn.lines.iter().any(|l| l.kind == LineKind::Error));
 }
+
+/// The payloads shown in the final report must work exactly as written.
+#[test]
+fn the_report_tells_the_truth_about_sql() {
+    for seed in 0..60 {
+        let mut game = Game::new(Seed(seed));
+        let lines = game.world.solution.clone();
+        let Some(line) = lines.iter().find(|line| line.contains("UNION")) else {
+            continue;
+        };
+        let name = line.split(',').next().expect("a machine").to_string();
+        let path = line.split(" web: ").nth(1).expect("a path");
+        let path = path.split(' ').next().expect("a path");
+        let param = line.split(" pastes ").nth(1).expect("a parameter");
+        let param = param.split(' ').next().expect("a parameter");
+        let payload = line.split("SQL query. ").nth(1).expect("a payload");
+        let payload = payload.split(" gives ").next().expect("a payload");
+        let machines = &game.world.machines;
+        let host = machines.iter().position(|m| m.hostname == name);
+        game.open_session(host.expect("a host"), "www-data");
+        let screen = say(
+            &mut game,
+            &format!("curl \"http://localhost{path}?{param}={payload}\""),
+        );
+        assert!(
+            game.journal().iter().any(|e| e.value.len() == 32),
+            "{line}\n{screen}"
+        );
+    }
+}

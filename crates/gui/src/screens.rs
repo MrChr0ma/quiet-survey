@@ -251,6 +251,11 @@ pub fn report(ui: &mut Ui, theme: &Theme, play: &Play) -> Option<ReportAction> {
                 if button(ui, theme, "Title screen (Esc)", false).clicked() {
                     action = Some(ReportAction::Title);
                 }
+                ui.label(
+                    RichText::new("Arrows to scroll")
+                        .font(theme.label(15.0))
+                        .color(colors.mute),
+                );
             });
         });
     });
@@ -278,15 +283,20 @@ fn column(ui: &mut Ui, theme: &Theme, title: &str, content: impl FnOnce(&mut Ui)
         .id_salt(title)
         .auto_shrink(false)
         .show(ui, |ui| {
+            let down = ui.input(|input| {
+                let pressed = |key| i8::from(input.key_pressed(key));
+                pressed(Key::ArrowDown) - pressed(Key::ArrowUp)
+                    + 4 * (pressed(Key::PageDown) - pressed(Key::PageUp))
+            });
+            if down != 0 {
+                ui.scroll_with_delta(vec2(0.0, -60.0 * f32::from(down)));
+            }
             // Columns justify their text by default, which stretches words apart.
             ui.with_layout(Layout::top_down(Align::LEFT), content);
         });
 }
 
 fn paragraph(ui: &mut Ui, theme: &Theme, text: &str, color: eframe::egui::Color32) {
-    // The font joins two hyphens into a dash, which would spoil a payload. An
-    // invisible character keeps them apart.
-    let text = text.replace("--", "-\u{200B}-");
     ui.label(RichText::new(text).font(theme.label(16.0)).color(color));
 }
 
