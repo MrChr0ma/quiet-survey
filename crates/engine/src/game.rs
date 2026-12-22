@@ -187,8 +187,14 @@ impl Game {
         self.turn_noises.clear();
         let label = match self.question.take() {
             Some(question) => {
+                let label = match &question {
+                    Question::SshPassword { user, host } => {
+                        format!("ssh {user}@{} (password)", self.machine(*host).ip)
+                    }
+                    Question::SuPassword { user } => format!("su {user} (password)"),
+                };
                 self.answer(question, input);
-                "(password)".to_string()
+                label
             }
             None => {
                 let line = input.trim();

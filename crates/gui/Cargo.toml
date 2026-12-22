@@ -1,0 +1,14 @@
+[package]
+name = "gui"
+version.workspace = true
+edition.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+engine = { path = "../engine" }
+eframe = "0.38"
+
+[dev-dependencies]
+egui_kittest = { version = "0.38", features = ["eframe", "wgpu"] }
