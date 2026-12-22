@@ -10,4 +10,5 @@ the files in `crates/gui/assets/fonts`.
 
 Both were downloaded from <https://github.com/google/fonts>.
 
-There are no image files: everything else is drawn by the code.
+The game has no image files: everything else is drawn by the code. The pictures in
+`docs/images` are screenshots of it.
