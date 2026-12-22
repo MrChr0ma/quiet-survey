@@ -1,12 +1,15 @@
 //! The state of a run, and what the interface can ask for.
 
-use crate::config::{Balance, Cost, Noise};
-use crate::generate::{self, Secret, World};
+use std::collections::BTreeMap;
+
+use crate::config::{Balance, Noise};
+use crate::generate::{self, World};
 use crate::help;
 use crate::machine::{Machine, Zone};
+use crate::modules::Module;
 use crate::parser::Env;
 use crate::report::Step;
-use crate::rng::Seed;
+use crate::rng::{GameRng, Seed};
 
 /// Index of the player's own computer in the list of machines.
 pub const RELAY: usize = 0;
@@ -29,7 +32,7 @@ pub enum Outcome {
     OutOfTime,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Alert {
     Calm,
     Alert,
@@ -96,7 +99,7 @@ pub struct NodeView {
 pub struct LinkView {
     pub from: usize,
     pub to: usize,
-    /// The player holds an account at the far end.
+    /// The player went through this link.
     pub open: bool,
 }
 
@@ -111,13 +114,26 @@ pub struct Process {
     pub interactive: bool,
     /// Counts scripts calling scripts, to stop endless loops.
     pub depth: usize,
+    /// What the previous command of a pipe printed.
+    pub stdin: Option<String>,
 }
 
 /// A question waiting for an answer.
 #[derive(Debug, Clone)]
 pub enum Question {
-    SshPassword { user: String, host: usize },
-    SuPassword { user: String },
+    SshPassword {
+        user: String,
+        host: usize,
+    },
+    SuPassword {
+        user: String,
+    },
+    /// `digest` is the MD5 hash of the right answer, read from the key file.
+    KeyPassphrase {
+        user: String,
+        host: usize,
+        digest: String,
+    },
 }
 
 pub struct Game {
@@ -138,6 +154,16 @@ pub struct Game {
     pub(crate) hint_state: Option<(help::Stage, u8)>,
     pub(crate) turn: Turn,
     pub(crate) turn_noises: Vec<Noise>,
+    /// How many times each technique was used.
+    pub(crate) uses: BTreeMap<Noise, u32>,
+    /// The worst alert level announced so far.
+    pub(crate) announced: Alert,
+    pub(crate) erased: Vec<bool>,
+    /// For each machine, the one the player came from.
+    pub(crate) entered_from: Vec<Option<usize>>,
+    pub(crate) modules: Vec<Module>,
+    pub(crate) offer: Vec<Module>,
+    pub(crate) rng: GameRng,
 }
 
 impl Game {
@@ -145,6 +171,7 @@ impl Game {
         let world = generate::world(seed);
         let mut access = vec![Access::Unknown; world.machines.len()];
         access[RELAY] = Access::User;
+        let count = world.machines.len();
         let mut game = Game {
             seed,
             balance: Balance::load(),
@@ -161,6 +188,14 @@ impl Game {
             hint_state: None,
             turn: Turn::default(),
             turn_noises: Vec::new(),
+            uses: BTreeMap::new(),
+            announced: Alert::Calm,
+            erased: vec![false; count],
+            entered_from: vec![None; count],
+            modules: Vec::new(),
+            offer: Vec::new(),
+            // Another stream than the one that built the world.
+            rng: GameRng::new(Seed(!seed.0)),
         };
         game.open_session(RELAY, "op");
         game
@@ -185,6 +220,7 @@ impl Game {
         }
         self.turn = Turn::default();
         self.turn_noises.clear();
+        let start = self.minutes_used;
         let label = match self.question.take() {
             Some(question) => {
                 let label = match &question {
@@ -192,6 +228,9 @@ impl Game {
                         format!("ssh {user}@{} (password)", self.machine(*host).ip)
                     }
                     Question::SuPassword { user } => format!("su {user} (password)"),
+                    Question::KeyPassphrase { user, host, .. } => {
+                        format!("ssh {user}@{} (passphrase)", self.machine(*host).ip)
+                    }
                 };
                 self.answer(question, input);
                 label
@@ -205,6 +244,7 @@ impl Game {
                 line.to_string()
             }
         };
+        self.pass_time(start);
         self.after_turn(label);
         std::mem::take(&mut self.turn)
     }
@@ -217,6 +257,8 @@ impl Game {
     fn after_turn(&mut self, label: String) {
         let milestone = self.update_access();
         let new_secrets = self.note_secrets();
+        self.check_logs();
+        self.update_alert();
         let flag_seen = self
             .turn
             .lines
@@ -250,6 +292,7 @@ impl Game {
     /// Being someone on a machine is what counts as access to it.
     fn update_access(&mut self) -> Option<String> {
         let mut milestone = None;
+        let mut reached = None;
         for process in &self.sessions {
             if process.host == RELAY {
                 continue;
@@ -261,6 +304,7 @@ impl Game {
             };
             if self.access[process.host] < level {
                 self.access[process.host] = level;
+                reached = Some((process.host, level));
                 let name = &self.world.machines[process.host].hostname;
                 milestone = Some(match level {
                     Access::Root => format!("Became root on {name}"),
@@ -268,42 +312,29 @@ impl Game {
                 });
             }
         }
-        milestone
-    }
-
-    /// Writes passwords in the notebook when they appear on screen.
-    fn note_secrets(&mut self) -> Option<String> {
-        let mut milestone = None;
-        for (index, secret) in self.world.secrets.iter().enumerate() {
-            if self.found.contains(&index) {
-                continue;
-            }
-            let mut seen = false;
-            for line in &mut self.turn.lines {
-                if line.text.contains(&secret.value) {
-                    line.kind = LineKind::Found;
-                    seen = true;
-                }
-            }
-            if seen {
-                self.found.push(index);
-                milestone = Some(format!("Found the password of {}", secret.user));
-            }
+        if let Some((host, level)) = reached {
+            self.on_new_access(host, level);
         }
         milestone
     }
 
-    pub(crate) fn charge(&mut self, noise: Noise) {
-        let cost = self.balance.cost(noise);
-        self.turn_noises.push(noise);
-        self.spend(cost);
-    }
-
-    pub(crate) fn spend(&mut self, cost: Cost) {
-        self.minutes_used += cost.minutes;
-        self.detection = (self.detection + cost.detection).min(self.balance.limits.detection);
-        self.turn.minutes += cost.minutes;
-        self.turn.detection += cost.detection;
+    /// Writes passwords, hashes and keys in the notebook when they appear on screen.
+    fn note_secrets(&mut self) -> Option<String> {
+        let mut milestone = None;
+        for (index, secret) in self.world.secrets.iter().enumerate() {
+            let mut seen = false;
+            for line in &mut self.turn.lines {
+                if line.text.contains(&secret.mark) {
+                    line.kind = LineKind::Found;
+                    seen = true;
+                }
+            }
+            if seen && !self.found.contains(&index) {
+                self.found.push(index);
+                milestone = Some(format!("Found the {}", secret.note));
+            }
+        }
+        milestone
     }
 
     pub(crate) fn say(&mut self, kind: LineKind, text: impl Into<String>) {
@@ -338,7 +369,12 @@ impl Game {
             env,
             interactive: true,
             depth: 0,
+            stdin: None,
         });
+    }
+
+    pub(crate) fn has_found(&self, secret: usize) -> bool {
+        self.found.contains(&secret)
     }
 
     // ----- Views for the interface -----
@@ -388,6 +424,10 @@ impl Game {
         match &self.question {
             Some(Question::SshPassword { user, host }) => PromptView {
                 text: format!("{user}@{}'s password:", self.machine(*host).ip),
+                secret: true,
+            },
+            Some(Question::KeyPassphrase { .. }) => PromptView {
+                text: "Passphrase for the key:".to_string(),
                 secret: true,
             },
             Some(Question::SuPassword { .. }) => PromptView {
@@ -451,10 +491,14 @@ impl Game {
         let mut links = Vec::new();
         for (from, machine) in self.world.machines.iter().enumerate() {
             for to in &machine.links {
+                // Neighbours of the same zone are not drawn.
+                if self.machine(*to).zone == machine.zone {
+                    continue;
+                }
                 links.push(LinkView {
                     from,
                     to: *to,
-                    open: self.access[*to] >= Access::User,
+                    open: self.entered_from[*to] == Some(from),
                 });
             }
         }
@@ -494,14 +538,16 @@ impl Game {
                 }
             }
         }
+        let mut users = Vec::new();
         for index in &self.found {
-            let Secret { user, value } = &self.world.secrets[*index];
-            add(Section::Credentials, user.clone(), "user name".to_string());
-            add(
-                Section::Credentials,
-                value.clone(),
-                format!("password for {user}"),
-            );
+            let secret = &self.world.secrets[*index];
+            if let Some(user) = &secret.user
+                && !users.contains(&user)
+            {
+                add(Section::Credentials, user.clone(), "user name".to_string());
+                users.push(user);
+            }
+            add(secret.section, secret.value.clone(), secret.note.clone());
         }
         entries
     }

@@ -27,11 +27,11 @@ impl Game {
             return unchanged;
         }
         let start = line
-            .rfind([' ', ';', '&', '>', '='])
+            .rfind([' ', ';', '&', '|', '>', '='])
             .map_or(0, |position| position + 1);
         let (before, word) = line.split_at(start);
         let first_word = before.trim_end();
-        let is_command = first_word.is_empty() || first_word.ends_with([';', '&']);
+        let is_command = first_word.is_empty() || first_word.ends_with([';', '&', '|']);
 
         let mut options = if is_command && !word.contains('/') {
             self.command_names(process, word)

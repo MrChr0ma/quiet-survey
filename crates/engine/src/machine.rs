@@ -21,6 +21,8 @@ pub enum Zone {
 pub enum ServiceKind {
     Ssh,
     Web(WebApp),
+    /// Listens, but offers nothing to do. Holds the name of the protocol.
+    Other(&'static str),
 }
 
 #[derive(Debug, Clone)]
@@ -35,6 +37,7 @@ impl Service {
         match self.kind {
             ServiceKind::Ssh => "ssh",
             ServiceKind::Web(_) => "http",
+            ServiceKind::Other(name) => name,
         }
     }
 }
@@ -43,11 +46,15 @@ impl Service {
 pub struct Machine {
     pub hostname: String,
     pub ip: String,
+    /// Address on the network behind, for machines with two network cards.
+    pub inner_ip: Option<String>,
     pub zone: Zone,
     pub fs: FileSystem,
     pub services: Vec<Service>,
     /// Indexes of the machines that can be reached from this one.
     pub links: Vec<usize>,
+    /// A trap: any visit warns the SOC.
+    pub honeypot: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -59,7 +66,7 @@ pub struct Account {
 }
 
 impl Machine {
-    fn system_file(&self, path: &str) -> String {
+    pub fn system_file(&self, path: &str) -> String {
         let root = Identity {
             user: "root".to_string(),
             groups: vec!["root".to_string()],
@@ -107,11 +114,33 @@ impl Machine {
         }
     }
 
+    pub fn has_address(&self, name: &str) -> bool {
+        self.ip == name || self.hostname == name || self.inner_ip.as_deref() == Some(name)
+    }
+
+    /// Commands the user may run as root, from /etc/sudoers.
+    pub fn sudo_rules(&self, user: &str) -> Vec<String> {
+        self.system_file("/etc/sudoers")
+            .lines()
+            .filter(|line| line.split_whitespace().next() == Some(user))
+            .filter_map(|line| line.split_once('=').map(|(_, rule)| rule))
+            .flat_map(|rule| {
+                // Drops "(root)" and "NOPASSWD:".
+                let commands = rule.rsplit([')', ':']).next().unwrap_or(rule);
+                commands.split(',').map(|c| c.trim().to_string())
+            })
+            .filter(|command| !command.is_empty())
+            .collect()
+    }
+
     /// Compares a password with the MD5 hash stored in /etc/shadow.
     pub fn password_matches(&self, user: &str, password: &str) -> bool {
         self.system_file("/etc/shadow").lines().any(|line| {
             let mut fields = line.split(':');
-            fields.next() == Some(user) && fields.next() == Some(md5_hex(password).as_str())
+            let same_user = fields.next() == Some(user);
+            // An empty hash means an account without password, as on Linux.
+            let hash = fields.next();
+            same_user && (hash == Some("") || hash == Some(md5_hex(password).as_str()))
         })
     }
 }

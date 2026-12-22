@@ -20,6 +20,8 @@ pub enum Program {
     Curl,
     Ssh,
     Ip,
+    Grep,
+    Ping,
     /// Present on the system, but it does nothing useful in the game.
     Inert,
     Helper(Helper),

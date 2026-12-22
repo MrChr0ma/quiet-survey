@@ -10,7 +10,9 @@ const BALANCE_TOML: &str = include_str!("../balance.toml");
 #[derive(Debug, Clone, Deserialize)]
 pub struct Balance {
     pub limits: Limits,
+    pub soc: Soc,
     pub hint: HintCost,
+    pub modules: ModuleValues,
     costs: CostTable,
 }
 
@@ -23,6 +25,22 @@ pub struct Limits {
 }
 
 #[derive(Debug, Clone, Deserialize)]
+pub struct Soc {
+    pub alert_factor: f32,
+    pub hunt_factor: f32,
+    pub hunt_minutes_per_point: u32,
+    pub erased_logs: f32,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct ModuleValues {
+    pub ghost_scan_factor: f32,
+    pub quick_crack_minutes: u32,
+    pub deep_clean_factor: f32,
+    pub patience_minutes_per_point: u32,
+}
+
+#[derive(Debug, Clone, Deserialize)]
 pub struct HintCost {
     pub first_minutes: u32,
     pub second_minutes: u32,
@@ -32,6 +50,9 @@ pub struct HintCost {
 pub struct Cost {
     pub minutes: u32,
     pub detection: f32,
+    /// Extra share of the detection for each earlier use.
+    #[serde(default)]
+    pub repeat: f32,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -47,10 +68,12 @@ struct CostTable {
     wide_search: Cost,
     privileged_run: Cost,
     privilege_change: Cost,
+    crack: Cost,
+    honeypot: Cost,
 }
 
 /// The kinds of action that cost something.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Noise {
     ScanFast,
     ScanSlow,
@@ -63,6 +86,8 @@ pub enum Noise {
     WideSearch,
     PrivilegedRun,
     PrivilegeChange,
+    Crack,
+    Honeypot,
 }
 
 impl Balance {
@@ -88,6 +113,8 @@ impl Balance {
             Noise::WideSearch => self.costs.wide_search,
             Noise::PrivilegedRun => self.costs.privileged_run,
             Noise::PrivilegeChange => self.costs.privilege_change,
+            Noise::Crack => self.costs.crack,
+            Noise::Honeypot => self.costs.honeypot,
         }
     }
 }

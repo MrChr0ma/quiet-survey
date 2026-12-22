@@ -1,8 +1,11 @@
 //! Web applications. Routes read the simulated disk of their machine with the
 //! rights of the web server, so a hole in a route is only a missing check.
 
-use crate::fs::{FileSystem, FsError};
-use crate::machine::Machine;
+use crate::fs::FsError;
+use crate::game::{Game, Process};
+use crate::parser::Env;
+use crate::sql::{self, Table};
+use crate::template;
 
 #[derive(Debug, Clone)]
 pub struct WebApp {
@@ -10,6 +13,10 @@ pub struct WebApp {
     pub run_as: String,
     pub server: String,
     pub routes: Vec<Route>,
+    /// Folder of the site: commands started by a page run there.
+    pub root: String,
+    /// The database behind the site.
+    pub tables: Vec<Table>,
 }
 
 #[derive(Debug, Clone)]
@@ -25,6 +32,20 @@ pub enum Handler {
     /// Serves `folder/<value of param>`. Nobody checks that the result is still
     /// inside the folder: this is a local file inclusion.
     FileParam { param: String, folder: String },
+    /// Pastes the parameter into a query: SQL injection.
+    Query {
+        param: String,
+        before: String,
+        after: String,
+    },
+    /// Pastes the parameter into a shell command: command injection.
+    Command { param: String, before: String },
+    /// Pastes the parameter into the template of the page: template injection.
+    Template {
+        param: String,
+        before: String,
+        settings: String,
+    },
 }
 
 pub struct Response {
@@ -83,10 +104,14 @@ impl Url {
 
     /// True when the request would stand out in the logs of the target.
     pub fn looks_like_an_attack(&self) -> bool {
-        const MARKS: [&str; 7] = ["..", "'", "\"", ";", "{{", "$(", "/etc/"];
-        self.query
-            .iter()
-            .any(|(_, value)| MARKS.iter().any(|mark| value.contains(mark)))
+        const MARKS: [&str; 13] = [
+            "..", "'", "\"", ";", "{{", "$(", "/etc/", "|", "&&", "`", "\n", "--", "/*",
+        ];
+        const WORDS: [&str; 4] = ["union", "select", " or ", " and "];
+        self.query.iter().any(|(_, value)| {
+            let lower = value.to_lowercase();
+            MARKS.iter().chain(&WORDS).any(|mark| lower.contains(mark))
+        })
     }
 }
 
@@ -110,30 +135,91 @@ fn decode(text: &str) -> String {
     String::from_utf8_lossy(&result).into_owned()
 }
 
-impl WebApp {
-    pub fn respond(&self, machine: &Machine, url: &Url) -> Response {
-        let Some(route) = self.routes.iter().find(|r| r.path == url.path) else {
+impl Game {
+    /// Answers a request, using the disk and the shell of the machine.
+    pub(crate) fn respond(&mut self, host: usize, app: &WebApp, url: &Url) -> Response {
+        let Some(route) = app.routes.iter().find(|r| r.path == url.path) else {
             return page("404 Not Found", "<h1>Not Found</h1>");
         };
+        let param = match &route.handler {
+            Handler::Static { file } => return self.serve(host, app, file),
+            Handler::FileParam { param, .. }
+            | Handler::Query { param, .. }
+            | Handler::Command { param, .. }
+            | Handler::Template { param, .. } => param,
+        };
+        let value = match url.query.iter().find(|(key, _)| key == param) {
+            Some((_, value)) if !value.is_empty() => value,
+            _ => {
+                let text = format!("<h1>Bad Request</h1>\n<p>Missing parameter: {param}</p>");
+                return page("400 Bad Request", &text);
+            }
+        };
+        let process = Process {
+            host,
+            user: app.run_as.clone(),
+            cwd: app.root.clone(),
+            env: Env::from([
+                ("PATH".to_string(), "/usr/bin:/bin".to_string()),
+                ("HOME".to_string(), "/var/www".to_string()),
+            ]),
+            interactive: false,
+            depth: 1,
+            stdin: None,
+        };
         match &route.handler {
-            Handler::Static { file } => self.serve(machine, file),
-            Handler::FileParam { param, folder } => {
-                match url.query.iter().find(|(key, _)| key == param) {
-                    Some((_, value)) if !value.is_empty() => {
-                        self.serve(machine, &format!("{folder}/{value}"))
+            Handler::Static { file } => self.serve(host, app, file),
+            Handler::FileParam { folder, .. } => {
+                self.serve(host, app, &format!("{folder}/{value}"))
+            }
+            Handler::Query { before, after, .. } => {
+                let query = format!("{before}{value}{after}");
+                match sql::run(&query, &app.tables) {
+                    Ok(rows) if rows.is_empty() => page("200 OK", "<p>No result.</p>"),
+                    Ok(rows) => {
+                        let rows: Vec<String> = rows
+                            .iter()
+                            .map(|row| format!("<li>{}</li>", row.join(" | ")))
+                            .collect();
+                        page("200 OK", &format!("<ul>\n{}\n</ul>", rows.join("\n")))
                     }
-                    _ => page(
-                        "400 Bad Request",
-                        &format!("<h1>Bad Request</h1>\n<p>Missing parameter: {param}</p>"),
+                    // Another careless error page: it shows the whole query.
+                    Err(error) => page(
+                        "500 Internal Server Error",
+                        &format!("<p>Database error: {error}</p>\n<p>Query: {query}</p>"),
                     ),
+                }
+            }
+            Handler::Command { before, .. } => {
+                let result = self.capture(&process, &format!("{before}{value}"));
+                page("200 OK", &format!("<pre>\n{result}\n</pre>"))
+            }
+            Handler::Template {
+                before, settings, ..
+            } => {
+                let who = self.machine(host).identity(&app.run_as);
+                let config: Vec<(String, String)> = self
+                    .machine(host)
+                    .fs
+                    .read_text(settings, &who)
+                    .unwrap_or_default()
+                    .lines()
+                    .filter_map(|line| line.split_once('='))
+                    .map(|(name, value)| (name.to_string(), value.to_string()))
+                    .collect();
+                let text = format!("{before}{value}");
+                let mut run = |command: &str| self.capture(&process, command);
+                match template::render(&text, &config, &mut run) {
+                    Ok(text) => page("200 OK", &format!("<p>{text}</p>")),
+                    Err(error) => page("500 Internal Server Error", &format!("<p>{error}</p>")),
                 }
             }
         }
     }
 
-    fn serve(&self, machine: &Machine, path: &str) -> Response {
-        let disk: &FileSystem = &machine.fs;
-        match disk.read_text(path, &machine.identity(&self.run_as)) {
+    fn serve(&self, host: usize, app: &WebApp, path: &str) -> Response {
+        let machine = self.machine(host);
+        match machine.fs.read_text(path, &machine.identity(&app.run_as)) {
             Ok(body) => Response {
                 status: "200 OK",
                 body,

@@ -2,11 +2,21 @@
 
 use std::collections::BTreeMap;
 
-/// Part of a word. Single quotes switch variables off.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PieceKind {
+    /// Kept as typed: escaped, or between single quotes.
+    Literal,
+    /// Variables are replaced.
+    Expand,
+    /// `$(command)`: replaced by what the command prints.
+    Command,
+}
+
+/// Part of a word.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Piece {
     text: String,
-    expand: bool,
+    kind: PieceKind,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -33,22 +43,35 @@ pub struct Redirect {
 pub struct Simple {
     pub words: Vec<Word>,
     pub redirects: Vec<Redirect>,
-    /// Set by `&&`: only run when the previous command worked.
-    pub needs_success: bool,
+    pub link: Link,
+}
+
+/// How a command depends on the one before it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Link {
+    /// `;` or the start of the line.
+    #[default]
+    Always,
+    /// `&&`
+    IfOk,
+    /// `||`
+    IfFailed,
+    /// `|`: reads what the previous command printed.
+    Pipe,
 }
 
 pub type Env = BTreeMap<String, String>;
 
 impl Word {
     /// Replaces variables. This happens when the command runs, not when it is
-    /// read, so `export A=1; echo $A` works.
-    pub fn expand(&self, env: &Env) -> String {
+    /// read, so `export A=1; echo $A` works. `run` executes a `$(command)`.
+    pub fn expand(&self, env: &Env, run: &mut dyn FnMut(&str) -> String) -> String {
         let mut result = String::new();
         for piece in &self.pieces {
-            if piece.expand {
-                result.push_str(&expand_variables(&piece.text, env));
-            } else {
-                result.push_str(&piece.text);
+            match piece.kind {
+                PieceKind::Literal => result.push_str(&piece.text),
+                PieceKind::Expand => result.push_str(&expand_variables(&piece.text, env)),
+                PieceKind::Command => result.push_str(&run(&piece.text)),
             }
         }
         match env.get("HOME") {
@@ -111,14 +134,16 @@ struct Builder {
 }
 
 impl Builder {
-    fn push(&mut self, text: &str, expand: bool, quoted: bool) {
+    fn push(&mut self, text: &str, kind: PieceKind, quoted: bool) {
         let word = self.word.get_or_insert_with(Word::default);
         word.quoted |= quoted;
         match word.pieces.last_mut() {
-            Some(last) if last.expand == expand => last.text.push_str(text),
+            Some(last) if last.kind == kind && kind != PieceKind::Command => {
+                last.text.push_str(text)
+            }
             _ => word.pieces.push(Piece {
                 text: text.to_string(),
-                expand,
+                kind,
             }),
         }
     }
@@ -136,13 +161,13 @@ impl Builder {
         }
     }
 
-    fn end_command(&mut self, next_needs_success: bool) -> Result<(), String> {
+    fn end_command(&mut self, next: Link) -> Result<(), String> {
         self.end_word();
         if self.pending.is_some() {
             return Err("syntax error: a file name is missing after '>'".to_string());
         }
         let next = Simple {
-            needs_success: next_needs_success,
+            link: next,
             ..Simple::default()
         };
         let done = std::mem::replace(&mut self.current, next);
@@ -162,36 +187,48 @@ pub fn parse(line: &str) -> Result<Vec<Simple>, String> {
             '#' if builder.word.is_none() => break,
             '\'' => {
                 let text = read_until(&mut chars, '\'')?;
-                builder.push(&text, false, true);
+                builder.push(&text, PieceKind::Literal, true);
             }
             '"' => {
-                builder.push("", true, true);
+                builder.push("", PieceKind::Expand, true);
                 loop {
                     match chars.next() {
                         None => return Err("syntax error: missing closing \"".to_string()),
                         Some('"') => break,
                         Some('\\') if matches!(chars.peek(), Some('"' | '\\' | '$')) => {
                             if let Some(escaped) = chars.next() {
-                                builder.push(&escaped.to_string(), false, true);
+                                builder.push(&escaped.to_string(), PieceKind::Literal, true);
                             }
                         }
-                        Some(other) => builder.push(&other.to_string(), true, true),
+                        Some('$') if chars.peek() == Some(&'(') => {
+                            let text = read_command(&mut chars)?;
+                            builder.push(&text, PieceKind::Command, true);
+                        }
+                        Some('`') => {
+                            let text = read_until(&mut chars, '`')?;
+                            builder.push(&text, PieceKind::Command, true);
+                        }
+                        Some(other) => builder.push(&other.to_string(), PieceKind::Expand, true),
                     }
                 }
             }
             '\\' => {
                 if let Some(escaped) = chars.next() {
-                    builder.push(&escaped.to_string(), false, true);
+                    builder.push(&escaped.to_string(), PieceKind::Literal, true);
                 }
             }
-            ';' => builder.end_command(false)?,
-            '|' => {
-                return Err("this shell has no pipes: run the commands one by one".to_string());
+            '$' if chars.peek() == Some(&'(') => {
+                let text = read_command(&mut chars)?;
+                builder.push(&text, PieceKind::Command, false);
             }
-            '&' if chars.peek() == Some(&'&') => {
-                chars.next();
-                builder.end_command(true)?;
+            '`' => {
+                let text = read_until(&mut chars, '`')?;
+                builder.push(&text, PieceKind::Command, false);
             }
+            ';' | '\n' => builder.end_command(Link::Always)?,
+            '|' if chars.next_if_eq(&'|').is_some() => builder.end_command(Link::IfFailed)?,
+            '|' => builder.end_command(Link::Pipe)?,
+            '&' if chars.next_if_eq(&'&').is_some() => builder.end_command(Link::IfOk)?,
             '&' if chars.peek() == Some(&'>') && builder.word.is_none() => {
                 chars.next();
                 builder.pending = Some((Stream::Both, take_append(&mut chars)));
@@ -212,10 +249,10 @@ pub fn parse(line: &str) -> Result<Vec<Simple>, String> {
                 builder.pending = Some((stream, take_append(&mut chars)));
             }
             // A single "&" stays in the word: URLs contain them.
-            other => builder.push(&other.to_string(), true, false),
+            other => builder.push(&other.to_string(), PieceKind::Expand, false),
         }
     }
-    builder.end_command(false)?;
+    builder.end_command(Link::Always)?;
     Ok(builder.commands)
 }
 
@@ -227,6 +264,25 @@ impl Word {
 
 fn take_append(chars: &mut std::iter::Peekable<std::str::Chars<'_>>) -> bool {
     chars.next_if_eq(&'>').is_some()
+}
+
+/// Reads `(command)`, which may hold other parentheses.
+fn read_command(chars: &mut std::iter::Peekable<std::str::Chars<'_>>) -> Result<String, String> {
+    chars.next();
+    let mut depth = 1;
+    let mut text = String::new();
+    for c in chars.by_ref() {
+        match c {
+            '(' => depth += 1,
+            ')' => depth -= 1,
+            _ => {}
+        }
+        if depth == 0 {
+            return Ok(text);
+        }
+        text.push(c);
+    }
+    Err("syntax error: missing closing )".to_string())
 }
 
 fn read_until(
@@ -255,7 +311,12 @@ mod tests {
         parse(line)
             .expect("valid line")
             .iter()
-            .flat_map(|command| command.words.iter().map(|w| w.expand(&env)))
+            .flat_map(|command| {
+                command
+                    .words
+                    .iter()
+                    .map(|w| w.expand(&env, &mut |line| format!("<{line}>")))
+            })
             .collect()
     }
 
@@ -280,7 +341,13 @@ mod tests {
         assert_eq!(list.len(), 3);
         assert_eq!(list[0].redirects[0].stream, Stream::Err);
         assert!(list[1].redirects[0].append);
-        assert!(list[2].needs_success);
+        assert_eq!(list[2].link, Link::IfOk);
+        let list = parse("a | b || c").expect("valid");
+        assert_eq!((list[1].link, list[2].link), (Link::Pipe, Link::IfFailed));
+        assert_eq!(
+            words("echo $(id -u (x)) `a`"),
+            ["echo", "<id -u (x)>", "<a>"]
+        );
     }
 
     #[test]
@@ -293,7 +360,7 @@ mod tests {
 
     #[test]
     fn mistakes_are_reported_not_fatal() {
-        for line in ["echo 'a", "echo \"a", "echo a >", "ls | cat"] {
+        for line in ["echo 'a", "echo \"a", "echo a >", "echo $(id"] {
             assert!(parse(line).is_err(), "{line}");
         }
     }

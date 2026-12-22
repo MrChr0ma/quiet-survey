@@ -2,8 +2,10 @@
 //! an entry in the list of simulated machines.
 
 use crate::config::Noise;
+use crate::fs::absolute;
 use crate::game::{Access, Game, Process, Question};
 use crate::machine::ServiceKind;
+use crate::modules::Module;
 use crate::shell::Output;
 use crate::web::Url;
 
@@ -16,11 +18,26 @@ impl Game {
         self.world
             .machines
             .iter()
-            .position(|machine| machine.ip == name || machine.hostname == name)
+            .position(|machine| machine.has_address(name))
     }
 
     fn can_reach(&self, from: usize, to: usize) -> bool {
-        from == to || self.machine(from).links.contains(&to)
+        let direct = from == to || self.machine(from).links.contains(&to);
+        let tunnel = || {
+            (0..self.world.machines.len()).any(|host| {
+                self.access[host] >= Access::User && self.machine(host).links.contains(&to)
+            })
+        };
+        direct || (self.has(Module::OpenTunnel) && tunnel())
+    }
+
+    /// The address of a machine on a network such as `10.4.2`.
+    fn address_in(&self, host: usize, network: &str) -> Option<&String> {
+        let machine = self.machine(host);
+        let inside = |ip: &&String| ip.rsplit_once('.').is_some_and(|(net, _)| net == network);
+        Some(&machine.ip)
+            .filter(inside)
+            .or_else(|| machine.inner_ip.as_ref().filter(inside))
     }
 
     fn raise_access(&mut self, host: usize, level: Access) {
@@ -72,9 +89,7 @@ impl Game {
         let network = base.rsplit_once('.').map_or(base, |(network, _)| network);
         let found: Vec<usize> = (0..self.world.machines.len())
             .filter(|index| {
-                let ip = &self.machine(*index).ip;
-                ip.rsplit_once('.').is_some_and(|(net, _)| net == network)
-                    && self.can_reach(process.host, *index)
+                self.address_in(*index, network).is_some() && self.can_reach(process.host, *index)
             })
             .collect();
         for index in &found {
@@ -85,10 +100,8 @@ impl Game {
             } else {
                 "up"
             };
-            out.print(format!(
-                "{:<14} {:<12} {note}",
-                machine.ip, machine.hostname
-            ));
+            let ip = self.address_in(*index, network).unwrap_or(&machine.ip);
+            out.print(format!("{ip:<14} {:<12} {note}", machine.hostname));
         }
         let plural = if found.len() == 1 { "" } else { "s" };
         out.print(format!(
@@ -129,6 +142,9 @@ impl Game {
                 service.banner
             ));
         }
+        if machine.honeypot && self.has(Module::CanaryEye) {
+            out.notice("Canary eye: these banners contradict each other. This machine is a trap.");
+        }
     }
 
     pub(crate) fn curl(&mut self, process: &Process, args: &[String], out: &mut Output) -> bool {
@@ -168,10 +184,14 @@ impl Game {
             .machine(host)
             .services
             .iter()
-            .find(|service| service.port == url.port);
-        let app = match service.map(|service| &service.kind) {
+            .find(|service| service.port == url.port)
+            .cloned();
+        if service.is_some() && self.trap(host, out) {
+            return false;
+        }
+        let app = match service.map(|service| service.kind) {
             Some(ServiceKind::Web(app)) => app,
-            Some(ServiceKind::Ssh) => {
+            Some(ServiceKind::Ssh | ServiceKind::Other(_)) => {
                 out.error("curl: (1) Received HTTP/0.9 when not allowed");
                 return false;
             }
@@ -183,7 +203,7 @@ impl Game {
                 return false;
             }
         };
-        let response = app.respond(self.machine(host), &url);
+        let response = self.respond(host, &app, &url);
         if show_headers {
             out.print(format!(
                 "HTTP/1.1 {}\nServer: {}\n\n",
@@ -200,9 +220,14 @@ impl Game {
     }
 
     pub(crate) fn ssh(&mut self, process: &Process, args: &[String], out: &mut Output) -> bool {
-        let [target] = args else {
-            out.error("ssh: usage: ssh USER@ADDRESS");
-            return false;
+        let (key, target) = match args {
+            [target] => (None, target),
+            [option, key, target] if option == "-i" => (Some(key), target),
+            [target, option, key] if option == "-i" => (Some(key), target),
+            _ => {
+                out.error("ssh: usage: ssh USER@ADDRESS, or ssh -i KEY USER@ADDRESS");
+                return false;
+            }
         };
         let (user, name) = target
             .split_once('@')
@@ -228,10 +253,89 @@ impl Game {
             out.error("ssh: must be run from a terminal");
             return false;
         }
+        if self.trap(host, out) {
+            return false;
+        }
+        if let Some(key) = key {
+            return self.use_key(process, key, user, host, out);
+        }
+        // Root never logs in with a password.
+        if user == "root" {
+            out.error(format!("root@{name}: Permission denied (publickey)."));
+            return false;
+        }
         self.question = Some(Question::SshPassword {
             user: user.to_string(),
             host,
         });
+        true
+    }
+
+    /// Checks a key against the target's authorized_keys file.
+    fn use_key(
+        &mut self,
+        process: &Process,
+        key: &str,
+        user: &str,
+        host: usize,
+        out: &mut Output,
+    ) -> bool {
+        let who = self.identity(process);
+        let path = absolute(&process.cwd, key);
+        let disk = &self.machine(process.host).fs;
+        let text = match disk.read_text(&path, &who) {
+            Ok(text) => text,
+            Err(error) => {
+                out.error(format!("ssh: {key}: {}", error.message()));
+                return false;
+            }
+        };
+        if disk
+            .find(&path, &who)
+            .is_ok_and(|(_, node)| node.mode & 0o077 != 0)
+        {
+            out.error(format!(
+                "ssh: {key}: others can read this key, it is refused. Try chmod 600."
+            ));
+            return false;
+        }
+        // The key file holds a mark known to the target, then a digest of the
+        // passphrase.
+        let mut lines = text.lines().skip(1);
+        let (Some(mark), Some(digest)) = (lines.next(), lines.next()) else {
+            out.error(format!("ssh: {key}: this is not a private key"));
+            return false;
+        };
+        let machine = self.machine(host);
+        let accepted = machine.account(user).is_some_and(|account| {
+            let file = format!("{}/.ssh/authorized_keys", account.home);
+            machine
+                .system_file(&file)
+                .lines()
+                .any(|line| line.contains(mark))
+        });
+        if !accepted {
+            let name = machine.hostname.clone();
+            self.charge(Noise::LoginFailed);
+            out.error(format!("{user}@{name}: Permission denied (publickey)."));
+            return false;
+        }
+        self.question = Some(Question::KeyPassphrase {
+            user: user.to_string(),
+            host,
+            digest: digest.to_string(),
+        });
+        true
+    }
+
+    /// Touching the honeypot is loud, and leads nowhere.
+    fn trap(&mut self, host: usize, out: &mut Output) -> bool {
+        if !self.machine(host).honeypot {
+            return false;
+        }
+        self.charge(Noise::Honeypot);
+        out.error("Connection closed by the other side.");
+        out.notice("Nothing real answers there. That machine was waiting for someone like you.");
         true
     }
 
@@ -246,6 +350,11 @@ impl Game {
         out.print(format!(
             "2: eth0: <BROADCAST,MULTICAST,UP>\n    inet {ip}/24 scope global eth0"
         ));
+        if let Some(ip) = &self.machine(process.host).inner_ip {
+            out.print(format!(
+                "3: eth1: <BROADCAST,MULTICAST,UP>\n    inet {ip}/24 scope global eth1"
+            ));
+        }
         true
     }
 }

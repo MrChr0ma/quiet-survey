@@ -3,8 +3,10 @@
 use crate::config::Noise;
 use crate::fs::{Access, FsError, Identity, NodeKind, absolute};
 use crate::game::{Game, LineKind, Process, Question};
-use crate::parser::{self, Redirect, Simple, Stream};
+use crate::machine::md5_hex;
+use crate::parser::{self, Link, Redirect, Simple, Stream};
 use crate::program::Program;
+use crate::soc::AUTH_LOG;
 
 const MAX_DEPTH: usize = 12;
 
@@ -14,7 +16,7 @@ pub struct Output {
     lines: Vec<(Channel, String)>,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Channel {
     Out,
     Err,
@@ -31,6 +33,19 @@ impl Output {
 
     pub fn error(&mut self, text: impl Into<String>) {
         self.lines.push((Channel::Err, text.into()));
+    }
+
+    /// Takes the normal output away, as one text, and leaves the rest.
+    fn take_text(&mut self) -> String {
+        let mut text = String::new();
+        self.lines.retain(|(channel, line)| {
+            if *channel == Channel::Out {
+                text.push_str(line);
+                text.push('\n');
+            }
+            *channel != Channel::Out
+        });
+        text
     }
 
     /// A message from the game itself. It ignores redirections.
@@ -74,25 +89,50 @@ impl Game {
         };
         let sessions = self.sessions.len();
         let mut success = true;
-        for command in commands {
-            if command.needs_success && !success {
+        let mut commands = commands.into_iter().peekable();
+        while let Some(command) = commands.next() {
+            let skip = match command.link {
+                Link::Always | Link::Pipe => false,
+                Link::IfOk => !success,
+                Link::IfFailed => success,
+            };
+            let piped = commands.peek().is_some_and(|next| next.link == Link::Pipe);
+            if skip {
                 continue;
             }
-            success = self.run_simple(process, &command, out);
+            let mut local = Output::default();
+            success = self.run_simple(process, &command, &mut local);
+            process.stdin = piped.then(|| local.take_text());
+            out.lines.append(&mut local.lines);
             // A new shell or a question takes over from here.
             if self.sessions.len() != sessions || self.question.is_some() {
                 break;
             }
         }
+        process.stdin = None;
         success
     }
 
+    /// Runs a line apart and returns what it prints: `$(command)`, or a command
+    /// started by a web site.
+    pub(crate) fn capture(&mut self, process: &Process, line: &str) -> String {
+        let mut child = process.clone();
+        child.interactive = false;
+        child.depth += 1;
+        if child.depth > MAX_DEPTH {
+            return String::new();
+        }
+        let mut out = Output::default();
+        self.run_line(&mut child, line, &mut out);
+        out.take_text().trim_end().to_string()
+    }
+
     fn run_simple(&mut self, process: &mut Process, command: &Simple, out: &mut Output) -> bool {
-        let mut words: Vec<String> = command
-            .words
-            .iter()
-            .map(|word| word.expand(&process.env))
-            .collect();
+        let env = process.env.clone();
+        let mut words: Vec<String> = Vec::new();
+        for word in &command.words {
+            words.push(word.expand(&env, &mut |line| self.capture(process, line)));
+        }
 
         // Leading NAME=value pairs: for this command only, or for the shell when
         // nothing follows.
@@ -131,7 +171,9 @@ impl Game {
         let mut out_file: Option<(String, bool)> = None;
         let mut err_file: Option<(String, bool)> = None;
         for redirect in redirects {
-            let target = redirect.target.expand(&process.env);
+            let target = redirect
+                .target
+                .expand(&process.env, &mut |line| self.capture(process, line));
             match (redirect.stream, target.as_str()) {
                 (Stream::Err, "&1") => err_file = out_file.clone(),
                 (_, "&1" | "&2") => {}
@@ -200,7 +242,7 @@ impl Game {
         self.machine(process.host).identity(&process.user)
     }
 
-    fn run_words(
+    pub(crate) fn run_words(
         &mut self,
         process: &mut Process,
         name: &str,
@@ -351,13 +393,15 @@ impl Game {
             Program::Curl => self.curl(&child, args, out),
             Program::Ssh => self.ssh(&child, args, out),
             Program::Su => self.su(caller, args, out),
-            Program::Sudo => {
-                let host = &self.machine(caller.host).hostname;
-                out.error(format!(
-                    "Sorry, user {} may not run sudo on {host}.",
-                    caller.user
-                ));
-                false
+            Program::Sudo => self.sudo(caller, args, out),
+            Program::Grep => self.grep(&child, args, out),
+            Program::Ping => {
+                let target = args.iter().rfind(|a| !a.starts_with('-'));
+                match target {
+                    Some(target) => out.print(format!("PING {target}: 1 packet sent, 1 received")),
+                    None => out.error("ping: missing address"),
+                }
+                target.is_some()
             }
             Program::Shell => {
                 // Real shells give up SUID rights unless they get "-p".
@@ -407,7 +451,7 @@ impl Game {
                     }
                 }
             }
-            None if child.interactive => {
+            None if child.interactive && child.stdin.is_none() => {
                 let changed = self
                     .sessions
                     .last()
@@ -419,9 +463,95 @@ impl Game {
                 self.sessions.push(child);
                 true
             }
+            None if child.stdin.is_some() => {
+                let script = child.stdin.take().unwrap_or_default();
+                self.run_script(&child, "sh", &script, out)
+            }
             // Without a terminal, a shell with nothing to run just ends.
             None => true,
         }
+    }
+
+    /// Runs a command as root when /etc/sudoers allows it. PATH is replaced by
+    /// a safe one, as the real sudo does.
+    fn sudo(&mut self, caller: &Process, args: &[String], out: &mut Output) -> bool {
+        let machine = self.machine(caller.host);
+        let host = machine.hostname.clone();
+        let rules = if caller.user == "root" {
+            vec!["ALL".to_string()]
+        } else {
+            machine.sudo_rules(&caller.user)
+        };
+        if rules.is_empty() {
+            out.error(format!(
+                "Sorry, user {} may not run sudo on {host}.",
+                caller.user
+            ));
+            return false;
+        }
+        let args = match args {
+            [option, rest @ ..] if option == "-l" => {
+                if rest.is_empty() {
+                    out.print(format!(
+                        "User {} may run the following on {host}:",
+                        caller.user
+                    ));
+                    for rule in &rules {
+                        out.print(format!("    (root) NOPASSWD: {rule}"));
+                    }
+                    return true;
+                }
+                rest
+            }
+            [option, user, rest @ ..] if option == "-u" && user == "root" => rest,
+            all => all,
+        };
+        let mut child = caller.clone();
+        child.depth += 1;
+        child.env.insert(
+            "PATH".to_string(),
+            "/usr/local/bin:/usr/bin:/bin".to_string(),
+        );
+        let (name, args) = match args.split_first() {
+            Some((name, args)) if !name.starts_with('-') => (name.clone(), args),
+            Some((option, _)) if option == "-i" || option == "-s" => ("sh".to_string(), &args[1..]),
+            _ => {
+                out.error("sudo: usage: sudo -l, or sudo COMMAND");
+                return false;
+            }
+        };
+        let path = if name.contains('/') {
+            Some(absolute(&caller.cwd, &name))
+        } else {
+            self.look_up(&child, &name)
+        };
+        let root = crate::cron::root();
+        let disk = &self.machine(caller.host).fs;
+        let real = |path: &str| disk.find(path, &root).ok().map(|(real, _)| real);
+        let Some(real_path) = path.as_deref().and_then(real) else {
+            out.error(format!("sudo: {name}: command not found"));
+            return false;
+        };
+        // A rule names a program, or a program with exact arguments.
+        let full = format!("{real_path} {}", args.join(" "));
+        let allowed = rules.iter().any(|rule| {
+            let program = rule.split(' ').next().unwrap_or(rule);
+            rule == "ALL"
+                || (rule == program && real(rule).as_deref() == Some(&real_path))
+                || *rule == full.trim_end()
+        });
+        if !allowed {
+            out.error(format!(
+                "Sorry, user {} may not run {name} as root.",
+                caller.user
+            ));
+            return false;
+        }
+        child.user = "root".to_string();
+        if caller.user != "root" {
+            self.charge(Noise::PrivilegedRun);
+        }
+        self.execute(&mut child, &name, &real_path, args, out)
     }
 
     fn su(&mut self, caller: &Process, args: &[String], out: &mut Output) -> bool {
@@ -449,16 +579,21 @@ impl Game {
 
     pub(crate) fn answer(&mut self, question: Question, input: &str) {
         match question {
+            Question::KeyPassphrase { user, host, digest } => {
+                if md5_hex(input) == digest {
+                    self.log_in(host, &user);
+                } else {
+                    self.charge(Noise::LoginFailed);
+                    self.say(LineKind::Error, "Bad passphrase, try again.");
+                }
+            }
             Question::SshPassword { user, host } => {
                 let allowed = self
                     .machine(host)
                     .account(&user)
                     .is_some_and(|account| account.can_log_in && account.uid != 0);
                 if allowed && self.machine(host).password_matches(&user, input) {
-                    self.charge(Noise::Login);
-                    self.open_session(host, &user);
-                    let name = self.machine(host).hostname.clone();
-                    self.say(LineKind::Output, format!("Welcome to {name}."));
+                    self.log_in(host, &user);
                 } else {
                     self.charge(Noise::LoginFailed);
                     self.say(LineKind::Error, "Permission denied, please try again.");
@@ -475,6 +610,25 @@ impl Game {
                 }
             }
         }
+    }
+}
+
+impl Game {
+    /// A successful ssh login: a new session, and a line in the target's log.
+    pub(crate) fn log_in(&mut self, host: usize, user: &str) {
+        let from = self.sessions.last().map_or(0, |process| process.host);
+        self.charge(Noise::Login);
+        self.open_session(host, user);
+        self.entered_from[host].get_or_insert(from);
+        let address = self.machine(from).ip.clone();
+        let line = format!("sshd: session opened for {user} from {address}\n");
+        let disk = &mut self.world.machines[host].fs;
+        // A missing log stays missing: the traces were erased.
+        if disk.node(AUTH_LOG).is_some() {
+            let _ = disk.append(AUTH_LOG, &crate::cron::root(), &line);
+        }
+        let name = self.machine(host).hostname.clone();
+        self.say(LineKind::Output, format!("Welcome to {name}."));
     }
 }
 

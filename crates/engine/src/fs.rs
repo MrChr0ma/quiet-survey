@@ -187,6 +187,17 @@ impl FileSystem {
         self.install(path, owner, mode, NodeKind::Text(text.to_string()));
     }
 
+    pub fn set_group(&mut self, path: &str, group: &str) {
+        if let Some(node) = self.nodes.get_mut(path) {
+            node.group = group.to_string();
+        }
+    }
+
+    /// Every path of the disk with its node.
+    pub fn all(&self) -> impl Iterator<Item = (&String, &Node)> {
+        self.nodes.iter()
+    }
+
     pub fn node(&self, real_path: &str) -> Option<&Node> {
         self.nodes.get(real_path)
     }

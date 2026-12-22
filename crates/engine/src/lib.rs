@@ -6,17 +6,26 @@
 mod commands;
 mod complete;
 mod config;
+mod cron;
+mod disk;
 mod fs;
 mod game;
 mod generate;
 mod help;
 mod machine;
+mod modules;
 mod network;
 mod parser;
 mod program;
 mod report;
 mod rng;
 mod shell;
+mod sites;
+mod soc;
+mod sql;
+mod template;
+#[cfg(test)]
+mod tests;
 mod web;
 
 pub use complete::Completion;
@@ -26,5 +35,6 @@ pub use game::{
     Section, Turn,
 };
 pub use machine::Zone;
+pub use modules::Module;
 pub use report::{Mistake, Report, Step};
 pub use rng::Seed;
