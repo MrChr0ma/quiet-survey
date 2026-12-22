@@ -8,7 +8,14 @@ commands in a simulated shell. Each run builds a new company network from a seed
 Everything is simulated: the game sends no network request and runs no command on
 your computer. The companies, people and passwords are invented.
 
-## Install and run
+## Download
+
+On Windows, get `QuietSurvey.exe` from the
+[latest release](https://github.com/MrChr0ma/quiet-survey/releases/latest) and
+double-click it. There is nothing to install. The file is not signed, so Windows may
+show a warning.
+
+## Build and run
 
 You need stable Rust from <https://rustup.rs>.
 
