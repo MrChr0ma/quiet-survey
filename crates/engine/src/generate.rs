@@ -1,13 +1,15 @@
 //! Builds a world from a seed: who works there, which machine has which flaw,
 //! and where the last key is hidden.
 
-use crate::disk::base_disk;
+use crate::disk::{base_disk, install_recon_tools};
 use crate::fs::{FileSystem, NodeKind};
 use crate::game::Section;
-use crate::machine::{Machine, Service, ServiceKind, Zone, md5_hex};
+use crate::machine::{Machine, Service, ServiceKind, Zone, host_key, md5_hex};
 use crate::program::{Helper, Program};
+use crate::recon::Gate;
 use crate::rng::{GameRng, Seed};
 use crate::sites;
+use crate::start::{self, LEAD, Start};
 
 const PASSWORDS: &str = include_str!("../data/passwords.txt");
 
@@ -24,6 +26,17 @@ const COMPANIES: [(&str, &str); 6] = [
     ("Brightwater Utilities", "water"),
     ("Tamsin Foods", "orders"),
 ];
+
+/// `Halden Paper Mills` owns `halden.example`.
+fn domain(company: &str) -> String {
+    let first = company.split(' ').next().unwrap_or(company);
+    format!("{}.example", first.to_lowercase())
+}
+
+/// The domains of every company of the game.
+pub fn company_domains() -> Vec<String> {
+    COMPANIES.iter().map(|(name, _)| domain(name)).collect()
+}
 
 const PEOPLE: [&str; 10] = [
     "m.okafor",
@@ -82,6 +95,10 @@ pub struct Secret {
 
 pub struct World {
     pub company: String,
+    pub domain: String,
+    pub start: Start,
+    /// The firewall in front of the public servers, while it is closed.
+    pub gate: Option<Gate>,
     pub machines: Vec<Machine>,
     pub roles: Vec<Role>,
     pub secrets: Vec<Secret>,
@@ -99,6 +116,14 @@ pub struct World {
     pub solution: Vec<String>,
 }
 
+impl World {
+    /// Adds a machine without any flaw, after the ones that every run has.
+    pub fn add_machine(&mut self, machine: Machine) {
+        self.machines.push(machine);
+        self.roles.push(Role::default());
+    }
+}
+
 /// The facts a machine is built around.
 pub struct Host<'a> {
     pub company: &'a str,
@@ -108,6 +133,7 @@ pub struct Host<'a> {
 }
 
 pub fn world(seed: Seed) -> World {
+    let plan = start::plan(seed);
     let mut rng = GameRng::new(seed);
     let (company, short) = rng.pick(&COMPANIES);
     let (a, b) = (rng.between(10, 60), rng.between(0, 200));
@@ -157,6 +183,9 @@ pub fn world(seed: Seed) -> World {
 
     let mut world = World {
         company: company.to_string(),
+        domain: domain(company),
+        start: Start::default(),
+        gate: None,
         machines: vec![relay(&format!("{outer}.{}", rng.between(200, 250)))],
         roles: vec![Role::default()],
         secrets: Vec::new(),
@@ -166,7 +195,12 @@ pub fn world(seed: Seed) -> World {
         passphrase_host,
         core,
         briefing: vec![
-            format!("Target: {company}. Their public servers sit in {outer}.0/24."),
+            // The same words for every start: the kind is for the player to see.
+            format!(
+                "Target: {company} ({}). Nobody told you where their servers are.",
+                domain(company)
+            ),
+            format!("What is known about them is in {LEAD}."),
             "Goal: read /root/flag.txt on their last server, core-01, deep inside the network."
                 .to_string(),
             "The day team arrives in 150 minutes. The SOC is already awake.".to_string(),
@@ -174,7 +208,7 @@ pub fn world(seed: Seed) -> World {
         ],
         goal: [
             "Read /root/flag.txt on core-01.".to_string(),
-            format!("Way in: {outer}.0/24"),
+            format!("Way in: look in {LEAD}"),
         ],
         solution: Vec::new(),
         flag: flag.clone(),
@@ -185,8 +219,7 @@ pub fn world(seed: Seed) -> World {
     for index in 1..core {
         let dmz = index < 3;
         let hostname = match index {
-            1 => "portal-01".to_string(),
-            2 => "desk-02".to_string(),
+            1 | 2 => plan.hostname(index),
             _ => format!("{}-0{}", inside_names[index - 3], index),
         };
         // Spreading the addresses avoids two machines with the same one.
@@ -243,6 +276,7 @@ pub fn world(seed: Seed) -> World {
         );
     }
     add_core(&mut rng, &mut world, &core_ip, &passphrase);
+    plan.install(&mut world, &outer);
     world
 }
 
@@ -256,10 +290,13 @@ fn relay(ip: &str) -> Machine {
          Every step on the target costs time or attention, and often both.\n\
          Look first, then act.\n",
     );
+    install_recon_tools(&mut disk);
     Machine {
         hostname: "relay".to_string(),
         ip: ip.to_string(),
         inner_ip: None,
+        public_name: None,
+        host_key: host_key("relay", ip),
         zone: Zone::Outside,
         fs: disk,
         services: Vec::new(),
@@ -271,7 +308,7 @@ fn relay(ip: &str) -> Machine {
 /// Name, address, second address, zone, links.
 type Place = (String, String, String, Zone, Vec<usize>);
 
-fn service(port: u16, banner: &str, kind: ServiceKind) -> Service {
+pub fn service(port: u16, banner: &str, kind: ServiceKind) -> Service {
     Service {
         port,
         banner: banner.to_string(),
@@ -282,9 +319,11 @@ fn service(port: u16, banner: &str, kind: ServiceKind) -> Service {
 fn honeypot((hostname, ip, _, zone, links): Place) -> Machine {
     Machine {
         fs: base_disk(&hostname, &[]),
+        host_key: host_key(&hostname, &ip),
         hostname,
         ip,
         inner_ip: None,
+        public_name: None,
         zone,
         services: vec![
             service(22, "OpenSSH 9.6p1 Ubuntu", ServiceKind::Ssh),
@@ -379,9 +418,11 @@ fn server(
         ));
     }
     world.machines.push(Machine {
+        host_key: host_key(&hostname, &ip),
         hostname,
         ip,
         inner_ip: Some(inner_ip),
+        public_name: None,
         zone,
         fs: disk,
         services,
@@ -605,6 +646,8 @@ fn add_core(rng: &mut GameRng, world: &mut World, ip: &str, passphrase: &str) {
         hostname: "core-01".to_string(),
         ip: ip.to_string(),
         inner_ip: None,
+        public_name: None,
+        host_key: host_key("core-01", ip),
         zone: Zone::Core,
         fs: disk,
         services: vec![service(22, "OpenSSH 9.6p1 Ubuntu", ServiceKind::Ssh)],

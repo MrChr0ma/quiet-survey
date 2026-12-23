@@ -70,6 +70,9 @@ struct CostTable {
     privilege_change: Cost,
     crack: Cost,
     honeypot: Cost,
+    name_query: Cost,
+    key_scan: Cost,
+    knock: Cost,
 }
 
 /// The kinds of action that cost something.
@@ -88,6 +91,9 @@ pub enum Noise {
     PrivilegeChange,
     Crack,
     Honeypot,
+    NameQuery,
+    KeyScan,
+    Knock,
 }
 
 impl Balance {
@@ -115,6 +121,9 @@ impl Balance {
             Noise::PrivilegeChange => self.costs.privilege_change,
             Noise::Crack => self.costs.crack,
             Noise::Honeypot => self.costs.honeypot,
+            Noise::NameQuery => self.costs.name_query,
+            Noise::KeyScan => self.costs.key_scan,
+            Noise::Knock => self.costs.knock,
         }
     }
 }

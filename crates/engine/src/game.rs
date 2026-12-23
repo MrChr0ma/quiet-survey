@@ -7,9 +7,11 @@ use crate::generate::{self, World};
 use crate::help;
 use crate::machine::{Machine, Zone};
 use crate::modules::Module;
+use crate::network::last_byte;
 use crate::parser::Env;
 use crate::report::Step;
 use crate::rng::{GameRng, Seed};
+use crate::start::StartKind;
 
 /// Index of the player's own computer in the list of machines.
 pub const RELAY: usize = 0;
@@ -462,13 +464,43 @@ impl Game {
         format!("{}@{host}:{cwd}{sign}", process.user)
     }
 
+    /// What the start of this run was, for the tests and the tools. Showing it
+    /// during a run would spoil it.
+    pub fn start_kind(&self) -> StartKind {
+        self.world.start.kind
+    }
+
+    /// The address and the web port that the start leads to. A spoiler too.
+    pub fn entry(&self) -> (&str, u16) {
+        let start = &self.world.start;
+        (&self.machine(start.entry).ip, start.port)
+    }
+
+    /// The machines to draw. Those of the start stay out until they are found:
+    /// their number alone would tell how the run begins.
+    fn drawn(&self) -> Vec<usize> {
+        let mut drawn: Vec<usize> = (0..self.world.machines.len())
+            .filter(|index| *index <= self.world.core || self.access[*index] > Access::Unknown)
+            .collect();
+        drawn.sort_by_key(|index| {
+            let machine = self.machine(*index);
+            match machine.zone {
+                Zone::Outside => (0, *index),
+                // By address, so that decoys do not come last.
+                Zone::Dmz => (1, usize::from(last_byte(&machine.ip))),
+                Zone::Internal => (2, *index),
+                Zone::Core => (3, *index),
+            }
+        });
+        drawn
+    }
+
     pub fn nodes(&self) -> Vec<NodeView> {
         let here = self.sessions.last().map(|process| process.host);
-        self.world
-            .machines
-            .iter()
-            .enumerate()
-            .map(|(index, machine)| {
+        self.drawn()
+            .into_iter()
+            .map(|index| {
+                let machine = self.machine(index);
                 let access = self.access[index];
                 let known = access >= Access::Discovered;
                 NodeView {
@@ -494,16 +526,37 @@ impl Game {
 
     pub fn links(&self) -> Vec<LinkView> {
         let mut links = Vec::new();
-        for (from, machine) in self.world.machines.iter().enumerate() {
-            for to in &machine.links {
+        let drawn = self.drawn();
+        let nothing_found = self.access[RELAY + 1..]
+            .iter()
+            .all(|access| *access == Access::Unknown);
+        for (position, from) in drawn.iter().enumerate() {
+            let machine = self.machine(*from);
+            // Only the real machine leads further: the map must not say so.
+            let could_be_bait = self.world.start.kind == StartKind::Decoys
+                && machine.zone == Zone::Dmz
+                && (Access::Discovered..Access::User).contains(&self.access[*from]);
+            if could_be_bait {
+                continue;
+            }
+            // Before the first discovery, the map is the same for every start.
+            let targets: &[usize] = if *from == RELAY && nothing_found {
+                &[1, 2]
+            } else {
+                &machine.links
+            };
+            for to in targets {
                 // Neighbours of the same zone are not drawn.
                 if self.machine(*to).zone == machine.zone {
                     continue;
                 }
+                let Some(end) = drawn.iter().position(|index| index == to) else {
+                    continue;
+                };
                 links.push(LinkView {
-                    from,
-                    to: *to,
-                    open: self.entered_from[*to] == Some(from),
+                    from: position,
+                    to: end,
+                    open: self.entered_from[*to] == Some(*from),
                 });
             }
         }
@@ -520,7 +573,8 @@ impl Game {
                 note,
             });
         };
-        for (index, machine) in self.world.machines.iter().enumerate() {
+        for index in self.drawn() {
+            let machine = self.machine(index);
             let access = self.access[index];
             if index == RELAY || access < Access::Discovered {
                 continue;

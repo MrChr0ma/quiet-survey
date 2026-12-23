@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 
+use crate::data::Data;
 use crate::program::Program;
 
 pub const SUID: u16 = 0o4000;
@@ -24,6 +25,7 @@ pub enum NodeKind {
     Dir,
     Text(String),
     Binary(Program),
+    Data(Data),
     Link(String),
 }
 
@@ -134,7 +136,7 @@ impl Node {
         text.push(match self.kind {
             NodeKind::Dir => 'd',
             NodeKind::Link(_) => 'l',
-            NodeKind::Text(_) | NodeKind::Binary(_) => '-',
+            NodeKind::Text(_) | NodeKind::Binary(_) | NodeKind::Data(_) => '-',
         });
         for shift in [6, 3, 0] {
             let bits = self.mode >> shift;
@@ -161,6 +163,7 @@ impl Node {
             NodeKind::Dir => 4096,
             NodeKind::Text(text) => text.len(),
             NodeKind::Binary(_) => 16_048,
+            NodeKind::Data(data) => data.size(),
             NodeKind::Link(target) => target.len(),
         }
     }
@@ -257,6 +260,7 @@ impl FileSystem {
             NodeKind::Dir => Err(FsError::IsDir),
             NodeKind::Text(text) => Ok(text.clone()),
             NodeKind::Binary(program) => Ok(program.raw_content()),
+            NodeKind::Data(data) => Ok(data.raw_content()),
             NodeKind::Link(_) => Err(FsError::LinkLoop),
         }
     }
@@ -312,6 +316,7 @@ impl FileSystem {
             Ok((_, node)) => match &node.kind {
                 NodeKind::Text(text) => text.clone(),
                 NodeKind::Binary(program) => program.raw_content(),
+                NodeKind::Data(data) => data.raw_content(),
                 NodeKind::Dir | NodeKind::Link(_) => return Err(FsError::IsDir),
             },
             Err(FsError::NotFound) => String::new(),

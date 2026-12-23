@@ -4,24 +4,31 @@
 use crate::config::Noise;
 use crate::fs::absolute;
 use crate::game::{Access, Game, Process, Question};
-use crate::machine::ServiceKind;
+use crate::machine::{ServiceKind, Zone};
 use crate::modules::Module;
 use crate::shell::Output;
 use crate::web::Url;
 
 impl Game {
     /// Finds a machine by address or name.
-    fn resolve(&self, from: usize, name: &str) -> Option<usize> {
+    pub(crate) fn resolve(&self, from: usize, name: &str) -> Option<usize> {
         if name == "localhost" || name == "127.0.0.1" {
             return Some(from);
         }
         self.world
             .machines
             .iter()
-            .position(|machine| machine.has_address(name))
+            .enumerate()
+            .position(|(index, machine)| {
+                // Short names of the outside mean nothing before the machine is
+                // found: they are the same in many runs, and would skip the start.
+                let is_hidden = matches!(machine.zone, Zone::Outside | Zone::Dmz)
+                    && self.access[index] < Access::Discovered;
+                machine.has_address(name) || (machine.hostname == name && !is_hidden)
+            })
     }
 
-    fn can_reach(&self, from: usize, to: usize) -> bool {
+    pub(crate) fn can_reach(&self, from: usize, to: usize) -> bool {
         let direct = from == to || self.machine(from).links.contains(&to);
         let tunnel = || {
             (0..self.world.machines.len()).any(|host| {
@@ -40,7 +47,7 @@ impl Game {
             .or_else(|| machine.inner_ip.as_ref().filter(inside))
     }
 
-    fn raise_access(&mut self, host: usize, level: Access) {
+    pub(crate) fn raise_access(&mut self, host: usize, level: Access) {
         if self.access[host] < level {
             self.access[host] = level;
         }
@@ -87,11 +94,13 @@ impl Game {
             Noise::SweepFast
         });
         let network = base.rsplit_once('.').map_or(base, |(network, _)| network);
-        let found: Vec<usize> = (0..self.world.machines.len())
+        let mut found: Vec<usize> = (0..self.world.machines.len())
             .filter(|index| {
                 self.address_in(*index, network).is_some() && self.can_reach(process.host, *index)
             })
             .collect();
+        // By address: the order of the list would tell decoys apart.
+        found.sort_by_key(|index| self.address_in(*index, network).map(|ip| last_byte(ip)));
         for index in &found {
             self.raise_access(*index, Access::Discovered);
             let machine = self.machine(*index);
@@ -180,6 +189,7 @@ impl Game {
             out.error(format!("curl: (28) Connection to {} timed out", url.host));
             return false;
         }
+        self.raise_access(host, Access::Discovered);
         let service = self
             .machine(host)
             .services
@@ -191,7 +201,7 @@ impl Game {
         }
         let app = match service.map(|service| service.kind) {
             Some(ServiceKind::Web(app)) => app,
-            Some(ServiceKind::Ssh | ServiceKind::Other(_)) => {
+            Some(ServiceKind::Ssh | ServiceKind::Dns(_) | ServiceKind::Other(_)) => {
                 out.error("curl: (1) Received HTTP/0.9 when not allowed");
                 return false;
             }
@@ -240,6 +250,7 @@ impl Game {
             out.error(format!("ssh: connect to host {name}: Connection timed out"));
             return false;
         }
+        self.raise_access(host, Access::Discovered);
         let listening = self
             .machine(host)
             .services
@@ -357,4 +368,11 @@ impl Game {
         }
         true
     }
+}
+
+/// The end of an address, to sort the machines of one network.
+pub fn last_byte(ip: &str) -> u8 {
+    ip.rsplit_once('.')
+        .and_then(|(_, last)| last.parse().ok())
+        .unwrap_or(0)
 }

@@ -327,6 +327,10 @@ impl Game {
                 }
                 self.run_program(process, child, program, name, args, out)
             }
+            NodeKind::Data(_) => {
+                out.error(format!("sh: {name}: cannot execute: not a program"));
+                false
+            }
             NodeKind::Dir | NodeKind::Link(_) => false,
         }
     }
@@ -395,6 +399,12 @@ impl Game {
             Program::Su => self.su(caller, args, out),
             Program::Sudo => self.sudo(caller, args, out),
             Program::Grep => self.grep(&child, args, out),
+            Program::Tcpdump => self.tcpdump(&child, args, out),
+            Program::Exiftool => self.exiftool(&child, args, out),
+            Program::Base64 => self.base64(&child, args, out),
+            Program::Dig => self.dig(&child, args, out),
+            Program::Keyscan => self.keyscan(&child, args, out),
+            Program::Knock => self.knock(&child, args, out),
             Program::Ping => {
                 let target = args.iter().rfind(|a| !a.starts_with('-'));
                 match target {

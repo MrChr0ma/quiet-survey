@@ -295,14 +295,13 @@ impl Game {
         let full = absolute(&process.cwd, path);
         let readable = self.disk(process).read_text(&full, &who);
         match (readable, self.disk(process).find(&full, &who)) {
-            (Ok(_), Ok((_, node))) if matches!(node.kind, NodeKind::Binary(_)) => {
-                if let NodeKind::Binary(program) = &node.kind {
-                    out.print(program.strings().join("\n"));
-                }
-                true
-            }
-            (Ok(text), _) => {
-                for line in text.lines().filter(|line| line.len() >= 4) {
+            (Ok(text), found) => {
+                let lines = match found.map(|(_, node)| &node.kind) {
+                    Ok(NodeKind::Binary(program)) => program.strings(),
+                    Ok(NodeKind::Data(data)) => data.strings(),
+                    _ => text.lines().map(str::to_string).collect(),
+                };
+                for line in lines.iter().filter(|line| line.len() >= 4) {
                     out.print(line);
                 }
                 true
@@ -635,7 +634,9 @@ impl Game {
 fn long_line(node: &Node, name: &str) -> String {
     let arrow = match &node.kind {
         NodeKind::Link(target) => format!(" -> {target}"),
-        NodeKind::Dir | NodeKind::Text(_) | NodeKind::Binary(_) => String::new(),
+        NodeKind::Dir | NodeKind::Text(_) | NodeKind::Binary(_) | NodeKind::Data(_) => {
+            String::new()
+        }
     };
     format!(
         "{} 1 {:<9} {:<9} {:>6} Nov 14 09:12 {name}{arrow}",
@@ -773,7 +774,7 @@ impl FindTest {
             FindTest::Type(letter) => match node.kind {
                 NodeKind::Dir => *letter == 'd',
                 NodeKind::Link(_) => *letter == 'l',
-                NodeKind::Text(_) | NodeKind::Binary(_) => *letter == 'f',
+                NodeKind::Text(_) | NodeKind::Binary(_) | NodeKind::Data(_) => *letter == 'f',
             },
             FindTest::User(user) => node.owner == *user,
             FindTest::PermAll(bits) => node.mode & bits == *bits,

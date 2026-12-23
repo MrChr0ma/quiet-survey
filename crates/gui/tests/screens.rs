@@ -62,15 +62,6 @@ fn shell_text(ui: &Ui) -> String {
         .join("\n")
 }
 
-fn after<'a>(text: &'a str, mark: &str) -> &'a str {
-    let start = text
-        .find(mark)
-        .unwrap_or_else(|| panic!("{mark} not in {text}"))
-        + mark.len();
-    let rest = &text[start..];
-    &rest[..rest.find(['\n', ' ', '"', ',']).unwrap_or(rest.len())]
-}
-
 /// Plays a whole run with the lines the solver found, typed on the keyboard.
 #[test]
 fn a_whole_run_from_title_to_report() {
@@ -167,20 +158,24 @@ fn the_shell_keeps_the_keyboard() {
 fn map_and_notebook_insert_into_the_shell() {
     let mut ui = open(1280.0, 720.0);
     start(&mut ui);
-    let range = after(&shell_text(&ui), "sit in ")
-        .trim_end_matches('.')
-        .to_string();
-    enter(&mut ui, &format!("nmap {range}"));
+    // The start of the seed comes first: it gives the address of a server.
+    let start = solver::find_way_in(engine::Seed(7));
+    for line in &start.typed {
+        enter(&mut ui, line);
+    }
+    let (address, _) = start.way_in.expect("a way in");
+    let network = address.rsplit_once('.').expect("an address").0;
+    enter(&mut ui, &format!("nmap {network}.0/24"));
     let has_line =
         |ui: &Ui, start: &str| shell_text(ui).lines().any(|line| line.starts_with(start));
 
     // The goal stays on screen once the briefing is gone.
     enter(&mut ui, "clear");
     ui.get_by_label("Read /root/flag.txt on core-01.");
-    ui.get_by_label(&format!("Way in: {range}"));
+    ui.get_by_label("Way in: look in /home/op/lead");
 
     write(&mut ui, "nmap -T1");
-    ui.get_by_label_contains("portal-01, found").click();
+    ui.get_by_label_contains("portal-01, ").click();
     ui.run();
     assert!(has_line(&ui, "nmap -T1 10."), "{}", shell_text(&ui));
     ui.event(Event::Copy);
@@ -192,14 +187,14 @@ fn map_and_notebook_insert_into_the_shell() {
     press(&mut ui, Key::ArrowDown);
     picture(&mut ui, "03-map-keyboard");
     press(&mut ui, Key::Enter);
-    assert!(has_line(&ui, "curl http://10."), "{}", shell_text(&ui));
+    assert!(has_line(&ui, "curl http://1"), "{}", shell_text(&ui));
     ui.event(Event::Copy);
     ui.run();
 
     write(&mut ui, "ssh bob@");
     press(&mut ui, Key::F3);
     press(&mut ui, Key::Enter);
-    assert!(has_line(&ui, "ssh bob@10."), "{}", shell_text(&ui));
+    assert!(has_line(&ui, "ssh bob@1"), "{}", shell_text(&ui));
 }
 
 #[test]

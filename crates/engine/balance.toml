@@ -94,3 +94,17 @@ detection = 0.0
 [costs.honeypot]
 minutes = 1
 detection = 20.0
+
+# The commands that find a way in. They replace the first sweep of the public
+# network, so they must stay cheap.
+[costs.name_query]
+minutes = 1
+detection = 0.5
+
+[costs.key_scan]
+minutes = 1
+detection = 0.5
+
+[costs.knock]
+minutes = 1
+detection = 0.5

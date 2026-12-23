@@ -97,3 +97,18 @@ pub fn base_disk(hostname: &str, people: &[(&str, u32)]) -> FileSystem {
     }
     disk
 }
+
+/// Tools of the player, that no target has.
+pub fn install_recon_tools(disk: &mut FileSystem) {
+    for (name, program) in [
+        ("tcpdump", Program::Tcpdump),
+        ("exiftool", Program::Exiftool),
+        ("base64", Program::Base64),
+        ("dig", Program::Dig),
+        ("ssh-keyscan", Program::Keyscan),
+        ("knock", Program::Knock),
+    ] {
+        let path = format!("/usr/bin/{name}");
+        disk.install(&path, "root", 0o755, NodeKind::Binary(program));
+    }
+}

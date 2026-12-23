@@ -22,6 +22,12 @@ pub enum Program {
     Ip,
     Grep,
     Ping,
+    Tcpdump,
+    Exiftool,
+    Base64,
+    Dig,
+    Keyscan,
+    Knock,
     /// Present on the system, but it does nothing useful in the game.
     Inert,
     Helper(Helper),

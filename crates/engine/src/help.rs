@@ -5,6 +5,7 @@ use crate::game::{Access, Game, RELAY};
 use crate::generate::{RootPath, WebFlaw};
 use crate::machine::Zone;
 use crate::shell::Output;
+use crate::start::StartKind;
 
 struct Page {
     name: &'static str,
@@ -12,7 +13,7 @@ struct Page {
     details: &'static str,
 }
 
-const PAGES: [Page; 25] = [
+const PAGES: [Page; 31] = [
     Page {
         name: "nmap",
         summary: "find machines and open ports",
@@ -32,6 +33,36 @@ const PAGES: [Page; 25] = [
         name: "crack",
         summary: "try a word list on MD5 hashes",
         details: "crack HASH, or crack FILE\nIt takes time, but nobody hears it.",
+    },
+    Page {
+        name: "dig",
+        summary: "question a name server",
+        details: "dig @SERVER NAME           the address of a name\ndig @SERVER NAME TYPE      TYPE is A, NS, MX, TXT, SRV, CNAME or ANY\ndig @SERVER ZONE AXFR      asks for a copy of the whole zone\ndig NAME                   asks the public name servers",
+    },
+    Page {
+        name: "ssh-keyscan",
+        summary: "show the key and version of ssh servers",
+        details: "ssh-keyscan ADDRESS ADDRESS...     greets each server, and does not log in\nTwo machines never have the same key, unless one was copied.",
+    },
+    Page {
+        name: "knock",
+        summary: "hit ports in a given order",
+        details: "knock HOST PORT PORT PORT     some firewalls open after the right sequence\nThey never tell whether it was right: scan again to know.",
+    },
+    Page {
+        name: "tcpdump",
+        summary: "read a network capture",
+        details: "tcpdump -r FILE           one line per packet\ntcpdump -A -r FILE        also shows the text inside\ntcpdump -r FILE port 53   keeps some packets: tcp, udp, arp, host ADDRESS, port NUMBER",
+    },
+    Page {
+        name: "exiftool",
+        summary: "show the metadata of a file",
+        details: "exiftool FILE     for pictures and PDF files",
+    },
+    Page {
+        name: "base64",
+        summary: "decode base64 text",
+        details: "echo TEXT | base64 -d, or base64 -d FILE",
     },
     Page {
         name: "ls",
@@ -143,7 +174,7 @@ const PAGES: [Page; 25] = [
 pub fn print(topic: Option<&str>, out: &mut Output) -> bool {
     let Some(topic) = topic else {
         for page in &PAGES {
-            out.print(format!("  {:<9} {}", page.name, page.summary));
+            out.print(format!("  {:<11} {}", page.name, page.summary));
         }
         out.notice("Type help NAME for examples. Reading files is free, noise is not.");
         return true;
@@ -165,6 +196,8 @@ pub fn print(topic: Option<&str>, out: &mut Output) -> bool {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Stage {
     FindOutside,
+    /// The first half of the start is done, for the starts that have two.
+    FinishStart,
     FindInside,
     Scan(usize),
     Web(usize),
@@ -184,7 +217,8 @@ pub fn stage(game: &Game) -> Stage {
     }
     // The machine the player is on comes first.
     let here = game.sessions.last().map_or(RELAY, |process| process.host);
-    if here != RELAY && game.access[here] == Access::User {
+    let on_target = world.machines[here].zone != Zone::Outside;
+    if on_target && game.access[here] == Access::User {
         return Stage::BecomeRoot(here);
     }
     let targets = |zone: Zone| -> Vec<usize> {
@@ -207,7 +241,7 @@ pub fn stage(game: &Game) -> Stage {
     let (zone, nothing_found) = if has_pivot {
         (inside, Stage::FindInside)
     } else {
-        (outside, Stage::FindOutside)
+        (outside, start_stage(game))
     };
     let next = zone
         .into_iter()
@@ -238,17 +272,28 @@ pub fn stage(game: &Game) -> Stage {
     }
 }
 
+fn start_stage(game: &Game) -> Stage {
+    let start = &game.world.start;
+    let half_way = match start.kind {
+        StartKind::Knock => game.world.gate.is_none(),
+        StartKind::Pivot => start
+            .crossing
+            .is_some_and(|host| game.access[host] >= Access::User),
+        StartKind::Capture | StartKind::Dns | StartKind::File | StartKind::Decoys => false,
+    };
+    if half_way {
+        Stage::FinishStart
+    } else {
+        Stage::FindOutside
+    }
+}
+
 pub fn hint_text(game: &Game, stage: Stage, level: u8) -> String {
     let world = &game.world;
     let name = |host: usize| world.machines[host].hostname.clone();
     let (about, [direction, method]) = match stage {
-        Stage::FindOutside => (
-            None,
-            [
-                "You have a range of addresses, but no target yet.",
-                "nmap accepts a whole range: use the one from the briefing, ending in /24.",
-            ],
-        ),
+        Stage::FindOutside => (None, world.start.hints.each_ref().map(String::as_str)),
+        Stage::FinishStart => (None, world.start.next_hints),
         Stage::FindInside => (
             None,
             [
@@ -371,6 +416,9 @@ pub fn advice(noise: Noise) -> Option<&'static str> {
         | Noise::WebRequest
         | Noise::Login
         | Noise::PrivilegedRun
-        | Noise::PrivilegeChange => None,
+        | Noise::PrivilegeChange
+        | Noise::NameQuery
+        | Noise::KeyScan
+        | Noise::Knock => None,
     }
 }

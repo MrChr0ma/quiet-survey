@@ -3,6 +3,8 @@
 //! It never looks inside the simulation: if it wins, a person can win with the
 //! same information. It asks for no hint and takes no module.
 
+mod way_in;
+
 use engine::{Game, Line, Outcome, Seed};
 
 pub struct Run {
@@ -17,6 +19,8 @@ pub struct Run {
     pub typed: Vec<String>,
     /// Why the solver gave up, if it did.
     pub stuck: Option<String>,
+    /// The first public server: its address, and the port of its web site.
+    pub way_in: Option<(String, u16)>,
 }
 
 /// Why a step failed, in words.
@@ -34,6 +38,7 @@ struct Solver {
     avoid: Vec<String>,
     key: Option<Key>,
     passphrase: Option<String>,
+    way_in: Option<(String, u16)>,
 }
 
 struct Key {
@@ -44,6 +49,18 @@ struct Key {
 }
 
 pub fn solve(seed: Seed) -> Run {
+    attempt(seed, Solver::play)
+}
+
+/// Plays the start only, up to the scan of the first public server.
+pub fn find_way_in(seed: Seed) -> Run {
+    attempt(seed, |solver| {
+        let door = solver.find_door()?;
+        solver.scan(&door).map(|_| ())
+    })
+}
+
+fn attempt(seed: Seed, play: impl Fn(&mut Solver) -> Step<()>) -> Run {
     let game = Game::new(seed);
     let total = game.minutes_left();
     let mut solver = Solver {
@@ -54,8 +71,9 @@ pub fn solve(seed: Seed) -> Run {
         avoid: Vec::new(),
         key: None,
         passphrase: None,
+        way_in: None,
     };
-    let stuck = solver.play().err();
+    let stuck = play(&mut solver).err();
     Run {
         seed,
         outcome: solver.game.outcome(),
@@ -65,6 +83,7 @@ pub fn solve(seed: Seed) -> Run {
         log: solver.log,
         typed: solver.typed,
         stuck,
+        way_in: solver.way_in,
     }
 }
 
@@ -97,16 +116,9 @@ impl Solver {
     }
 
     fn play(&mut self) -> Step<()> {
-        let briefing = shown(&self.game.briefing());
-        let range = briefing
-            .split_whitespace()
-            .find(|word| word.contains(".0/24"))
-            .ok_or("no range in the briefing")?
-            .trim_end_matches('.')
-            .to_string();
         // One machine of the DMZ is enough to go further.
-        let doors = self.sweep(&range)?;
-        self.take_first(&doors)?;
+        let door = self.find_door()?;
+        self.take_first(&[door])?;
         let inside = self.inner_range()?;
         let targets = self.sweep(&inside)?;
         while self.key.is_none() || self.passphrase.is_none() {
@@ -151,18 +163,12 @@ impl Solver {
                 continue;
             }
             self.avoid.push(ip.clone());
-            // Fast while nobody listens, slow once the gauge has moved.
-            let speed = if self.game.detection() < LOUD_UNTIL {
-                ""
-            } else {
-                "-T1 "
-            };
-            let scan = self.run(&format!("nmap {speed}{ip}"));
+            let (scan, port) = self.scan(ip)?;
             let systems = ["Ubuntu", "Debian", "Windows", "Microsoft"];
             if systems.iter().filter(|name| scan.contains(**name)).count() > 1 {
                 continue;
             }
-            let (user, password) = self.web(ip)?;
+            let (user, password) = self.web(&format!("{ip}:{port}"))?;
             self.run(&format!("ssh {user}@{ip}"));
             self.run(&password);
             self.expect_prompt(&format!("{user}@"))?;
@@ -171,6 +177,25 @@ impl Solver {
             return Ok(());
         }
         Err("no target left".to_string())
+    }
+
+    /// Scans a machine. Returns the screen, and the port of the web site.
+    fn scan(&mut self, target: &str) -> Step<(String, u16)> {
+        // Fast while nobody listens, slow once the gauge has moved.
+        let speed = if self.game.detection() < LOUD_UNTIL {
+            ""
+        } else {
+            "-T1 "
+        };
+        let scan = self.run(&format!("nmap {speed}{target}"));
+        let port = scan
+            .lines()
+            .find(|line| line.contains(" http "))
+            .and_then(|line| line.split('/').next()?.parse().ok())
+            .ok_or(format!("no web site on {target}"))?;
+        let address = scan.split(['(', ')']).nth(1).unwrap_or(target).to_string();
+        self.way_in.get_or_insert((address, port));
+        Ok((scan, port))
     }
 
     fn expect_prompt(&self, start: &str) -> Step<()> {
@@ -184,8 +209,8 @@ impl Solver {
 
     // ----- Web sites -----
 
-    fn web(&mut self, ip: &str) -> Step<(String, String)> {
-        let page = self.run(&format!("curl http://{ip}/"));
+    fn web(&mut self, site: &str) -> Step<(String, String)> {
+        let page = self.run(&format!("curl http://{site}/"));
         let links: Vec<&str> = page
             .split("href=\"")
             .skip(1)
@@ -193,11 +218,11 @@ impl Solver {
             .collect();
         let first = links.first().ok_or("no link on the site")?;
         let (start, value) = first.split_once('=').ok_or("no parameter")?;
-        let base = format!("http://{ip}{start}=");
+        let base = format!("http://{site}{start}=");
         let text = if value.parse::<u32>().is_ok() {
             return self.sql(&base);
         } else if value.ends_with(".txt") {
-            self.included_file(ip, &links, &base)?
+            self.included_file(site, &links, &base)?
         } else if value.contains("127.0.0.1") {
             self.run(&format!("curl '{base}x;grep -r DEPLOY .'"))
         } else {
@@ -215,9 +240,9 @@ impl Solver {
         }
     }
 
-    fn included_file(&mut self, ip: &str, links: &[&str], base: &str) -> Step<String> {
+    fn included_file(&mut self, site: &str, links: &[&str], base: &str) -> Step<String> {
         for link in links {
-            let text = self.run(&format!("curl http://{ip}{link}"));
+            let text = self.run(&format!("curl http://{site}{link}"));
             let Some(file) = text
                 .split("moved to ")
                 .nth(1)

@@ -13,6 +13,13 @@ use crate::theme::Theme;
 use crate::widgets::halo_text;
 
 const RADIUS: f32 = 16.0;
+/// Above this number of machines in a zone, names need two separate rows and
+/// addresses are only in the notebook and in the card of a node.
+const ROOMY: usize = 4;
+
+fn is_crowded(nodes: &[NodeView], zone: Zone) -> bool {
+    nodes.iter().filter(|node| node.zone == zone).count() > ROOMY
+}
 
 fn zone_name(zone: Zone) -> &'static str {
     match zone {
@@ -65,6 +72,7 @@ pub fn show(ui: &mut Ui, theme: &Theme, play: &mut Play, area: Rect) -> Option<S
             index,
             play.run,
             selected || response.hovered(),
+            is_crowded(&nodes, node.zone),
         );
     }
     if let Some(index) = detailed {
@@ -126,11 +134,16 @@ fn draw_zones(ui: &Ui, theme: &Theme, nodes: &[NodeView], area: Rect) -> Vec<Pos
         let members: Vec<usize> = (0..nodes.len())
             .filter(|i| nodes[*i].zone == *zone)
             .collect();
+        let (share, gap) = if is_crowded(nodes, *zone) {
+            (0.27, 64.0)
+        } else {
+            (0.42, 34.0)
+        };
         for (rank, index) in members.iter().enumerate() {
             let step = (rank + 1) as f32 / (members.len() + 1) as f32;
             // One node in two sits lower, to leave room for the names.
-            let drop = if rank % 2 == 1 { 34.0 } else { 0.0 };
-            let y = top + (height * 0.42).min(110.0) + drop;
+            let drop = if rank % 2 == 1 { gap } else { 0.0 };
+            let y = top + (height * share).min(110.0) + drop;
             positions[*index] = pos2(area.left() + area.width() * step, y);
         }
         top += height;
@@ -169,6 +182,7 @@ fn draw_links(ui: &Ui, theme: &Theme, play: &Play, nodes: &[NodeView], positions
     }
 }
 
+#[expect(clippy::too_many_arguments)]
 fn draw_node(
     ui: &Ui,
     theme: &Theme,
@@ -177,6 +191,7 @@ fn draw_node(
     index: usize,
     run: u32,
     highlighted: bool,
+    crowded: bool,
 ) {
     let colors = theme.colors;
     let painter = ui.painter();
@@ -269,7 +284,7 @@ fn draw_node(
         theme.strong(15.0),
         inks,
     );
-    if let Some(ip) = &node.ip {
+    if let Some(ip) = node.ip.as_ref().filter(|_| !crowded) {
         let inks = (colors.mute, colors.sheet);
         let below = pos2(at.x, rect.bottom());
         halo_text(ui, below, Align2::CENTER_TOP, ip, theme.label(14.0), inks);

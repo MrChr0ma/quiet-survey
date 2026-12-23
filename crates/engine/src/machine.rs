@@ -7,6 +7,7 @@
 use md5::{Digest, Md5};
 
 use crate::fs::{FileSystem, Identity};
+use crate::recon::DnsZone;
 use crate::web::WebApp;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -21,6 +22,7 @@ pub enum Zone {
 pub enum ServiceKind {
     Ssh,
     Web(WebApp),
+    Dns(Vec<DnsZone>),
     /// Listens, but offers nothing to do. Holds the name of the protocol.
     Other(&'static str),
 }
@@ -37,6 +39,7 @@ impl Service {
         match self.kind {
             ServiceKind::Ssh => "ssh",
             ServiceKind::Web(_) => "http",
+            ServiceKind::Dns(_) => "domain",
             ServiceKind::Other(name) => name,
         }
     }
@@ -48,6 +51,10 @@ pub struct Machine {
     pub ip: String,
     /// Address on the network behind, for machines with two network cards.
     pub inner_ip: Option<String>,
+    /// The name that the whole world can look up, if there is one.
+    pub public_name: Option<String>,
+    /// What its ssh server shows to prove who it is.
+    pub host_key: String,
     pub zone: Zone,
     pub fs: FileSystem,
     pub services: Vec<Service>,
@@ -115,7 +122,10 @@ impl Machine {
     }
 
     pub fn has_address(&self, name: &str) -> bool {
-        self.ip == name || self.hostname == name || self.inner_ip.as_deref() == Some(name)
+        [&self.inner_ip, &self.public_name]
+            .iter()
+            .any(|known| known.as_deref() == Some(name))
+            || self.ip == name
     }
 
     /// Commands the user may run as root, from /etc/sudoers.
@@ -143,6 +153,18 @@ impl Machine {
             same_user && (hash == Some("") || hash == Some(md5_hex(password).as_str()))
         })
     }
+}
+
+/// An ssh key that looks like a real one, always the same for a machine.
+pub fn host_key(hostname: &str, ip: &str) -> String {
+    const LETTERS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut key = "AAAAC3NzaC1lZDI1NTE5AAAAI".to_string();
+    for part in 0..3 {
+        let digest = Md5::digest(format!("{part} {hostname} {ip}").as_bytes());
+        key.extend((digest.iter()).map(|byte| char::from(LETTERS[usize::from(byte % 64)])));
+    }
+    key.truncate(68);
+    key
 }
 
 pub fn md5_hex(text: &str) -> String {

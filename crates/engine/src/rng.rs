@@ -50,6 +50,18 @@ impl GameRng {
         }
     }
 
+    /// Another stream for the same seed, so that the start of a run never moves
+    /// what the rest of the world draws.
+    pub fn for_start(seed: Seed, version: u32) -> Self {
+        let mut key = [0u8; 32];
+        key[..4].copy_from_slice(&seed.0.to_le_bytes());
+        key[4..9].copy_from_slice(b"start");
+        key[12..16].copy_from_slice(&version.to_le_bytes());
+        GameRng {
+            inner: ChaCha8Rng::from_seed(key),
+        }
+    }
+
     /// A number from 0 to `limit - 1`. Returns 0 when `limit` is 0.
     pub fn below(&mut self, limit: usize) -> usize {
         if limit == 0 {
